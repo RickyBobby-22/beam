@@ -1,0 +1,10 @@
+{
+  "name": "Beam",
+  "short_name": "Beam",
+  "start_url": "./",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#07090e",
+  "theme_color": "#07090e",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

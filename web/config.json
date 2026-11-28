@@ -1,0 +1,5 @@
+{
+  "title": "Beam",
+  "clipboard": false,
+  "defaults": { "res": "native", "fps": "120", "bitrate": "20000" }
+}

@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  hub-and-web:
+    name: Hub & Web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check JS syntax
+        run: |
+          node --check hub/beam-hub.js
+          node --check web/beam.js
+          node --check web/bridge.js
+          node --check hub/shell-static/stream.js
+          node --check hub/ps5-static/stream.js
+      - name: Build web bundle
+        run: bash web/build.sh
+      - name: Build Windows installer scripts
+        run: bash setup/build.sh
+
+  agent:
+    name: beam-agent (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Vet and test (offline)
+        run: |
+          go vet ./...
+          go test -v -race ./...
+      - name: Cross-compile release binaries
+        run: |
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o /tmp/beam-agent.exe .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o /tmp/beam-agent-linux-amd64 .
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o /tmp/beam-agent-linux-arm64 .
+          ls -lh /tmp/beam-agent*

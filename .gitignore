@@ -1,0 +1,7 @@
+web/dist/
+hub/data/
+hub/files/*.exe
+hub/files/beam-agent-linux-*
+hub/moonlight-static/
+hub/shell-static/vendor/
+engine/build-*/

@@ -1,0 +1,36 @@
+services:
+  beam-hub:
+    build: .
+    container_name: beam-hub
+    restart: unless-stopped
+    env_file:
+      - ./beam-hub.env
+    environment:
+      BEAM_BIND: "0.0.0.0"
+      BEAM_PORT: "8183"
+      BEAM_DATA: "/opt/beam/data"
+    ports:
+      # Bind to localhost by default so traffic only enters via cloudflared.
+      - "127.0.0.1:8183:8183"
+    volumes:
+      - beam-data:/opt/beam/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  # Optional: run cloudflared alongside beam-hub.
+  # Start with: docker compose --profile tunnel up -d
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+    depends_on:
+      - beam-hub
+
+volumes:
+  beam-data:

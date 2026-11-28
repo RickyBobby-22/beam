@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beam Engine</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #07090f; color: #f5f7fc; font: 13px/1.4 "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; }
+  #v { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; cursor: default; }
+  #hud { position: fixed; top: 12px; left: 12px; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.075);
+    -webkit-backdrop-filter: blur(28px) saturate(1.9) brightness(1.16); backdrop-filter: blur(28px) saturate(1.9) brightness(1.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.26), inset 0 0 0 1px rgba(255,255,255,.12), 0 16px 36px -14px rgba(0,0,0,.7); }
+  #hud span { color: rgba(215,224,242,.68); font-size: 12.5px; }
+  #hud b { color: #f5f7fc; font-weight: 600; font-variant-numeric: tabular-nums; }
+  button, select { border: 0; border-radius: 999px; padding: 6px 12px; font: 500 13px inherit; color: rgba(240,244,255,.86); background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.10); cursor: pointer; transition: background .15s ease, color .15s ease; }
+  button:hover, select:hover { background: rgba(255,255,255,.15); color: #fff; }
+  select option { background: #10141f; color: #fff; }
+  button.act { background: #f5f7fc; color: #090b10; font-weight: 600; box-shadow: 0 6px 16px -6px rgba(245,247,252,.35); }
+  button.act:hover { background: #ffffff; color: #090b10; }
+  button.on { background: #32d74b; color: #051b08; font-weight: 600; box-shadow: none; }
+</style>
+</head>
+<body>
+<video id="v" autoplay playsinline></video>
+<div id="hud">
+  <button id="btn-go" class="act">Connect</button>
+  <span>Status: <b id="st-state">Idle</b></span>
+  <span>Enc: <b id="st-enc">–</b></span>
+  <span>RTT: <b id="st-rtt">–</b></span>
+  <span>FPS: <b id="st-fps">–</b></span>
+  <span>Bitrate: <b id="st-br">–</b></span>
+  <select id="sel-mon" title="Switch monitor" style="display:none"></select>
+  <button id="btn-lock" title="Lock mouse for relative movement (games / 3D)">Pointer Lock</button>
+  <button id="btn-clip" title="Send browser clipboard to host">Send Clipboard</button>
+  <button id="btn-mute" title="Toggle audio">Audio: On</button>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const v = $("v");
+  let pc = null, dc = null, lastStats = null, muted = false;
+  const apiBase = location.pathname.includes("/d/") ? location.pathname.replace(/\/engine\/?(index\.html)?$/, "/api/engine") : "/api";
+
+  function sendBin(buf) { if (dc && dc.readyState === "open") dc.send(buf); }
+  function mousePos(e) {
+    const r = v.getBoundingClientRect();
+    const vw = v.videoWidth || r.width, vh = v.videoHeight || r.height;
+    const ar = vw / vh, br = r.width / r.height;
+    let rw = r.width, rh = r.height, ox = r.left, oy = r.top;
+    if (br > ar) { rw = rh * ar; ox += (r.width - rw) / 2; } else { rh = rw / ar; oy += (r.height - rh) / 2; }
+    const nx = Math.max(0, Math.min(1, (e.clientX - ox) / rw));
+    const ny = Math.max(0, Math.min(1, (e.clientY - oy) / rh));
+    return [Math.round(nx * 65535), Math.round(ny * 65535)];
+  }
+  v.addEventListener("pointermove", e => {
+    const b = new ArrayBuffer(5), dv = new DataView(b);
+    if (document.pointerLockElement === v) {
+      dv.setUint8(0, 2);
+      dv.setInt16(1, Math.max(-32768, Math.min(32767, Math.round(e.movementX))), true);
+      dv.setInt16(3, Math.max(-32768, Math.min(32767, Math.round(e.movementY))), true);
+    } else {
+      const [x, y] = mousePos(e);
+      dv.setUint8(0, 1); dv.setUint16(1, x, true); dv.setUint16(3, y, true);
+    }
+    sendBin(b);
+  });
+  v.addEventListener("pointerdown", e => { v.focus(); if (v.muted && !muted) { v.muted = false; v.play().catch(()=>{}); } sendBin(new Uint8Array([3, e.button, 1]).buffer); });
+  v.addEventListener("pointerup", e => { sendBin(new Uint8Array([3, e.button, 0]).buffer); });
+  v.addEventListener("contextmenu", e => e.preventDefault());
+  v.addEventListener("wheel", e => {
+    e.preventDefault();
+    const b = new ArrayBuffer(5), dv = new DataView(b);
+    dv.setUint8(0, 4);
+    dv.setInt16(1, Math.max(-32768, Math.min(32767, Math.round(e.deltaX))), true);
+    dv.setInt16(3, Math.max(-32768, Math.min(32767, Math.round(-e.deltaY))), true);
+    sendBin(b);
+  }, { passive: false });
+
+  const SC = {
+    Escape:[1,0], Digit1:[2,0], Digit2:[3,0], Digit3:[4,0], Digit4:[5,0], Digit5:[6,0], Digit6:[7,0], Digit7:[8,0], Digit8:[9,0], Digit9:[10,0], Digit0:[11,0],
+    Minus:[12,0], Equal:[13,0], Backspace:[14,0], Tab:[15,0],
+    KeyQ:[16,0], KeyW:[17,0], KeyE:[18,0], KeyR:[19,0], KeyT:[20,0], KeyY:[21,0], KeyU:[22,0], KeyI:[23,0], KeyO:[24,0], KeyP:[25,0],
+    BracketLeft:[26,0], BracketRight:[27,0], Enter:[28,0], ControlLeft:[29,0],
+    KeyA:[30,0], KeyS:[31,0], KeyD:[32,0], KeyF:[33,0], KeyG:[34,0], KeyH:[35,0], KeyJ:[36,0], KeyK:[37,0], KeyL:[38,0],
+    Semicolon:[39,0], Quote:[40,0], Backquote:[41,0], ShiftLeft:[42,0], Backslash:[43,0],
+    KeyZ:[44,0], KeyX:[45,0], KeyC:[46,0], KeyV:[47,0], KeyB:[48,0], KeyN:[49,0], KeyM:[50,0],
+    Comma:[51,0], Period:[52,0], Slash:[53,0], ShiftRight:[54,0], AltLeft:[56,0], Space:[57,0], CapsLock:[58,0],
+    F1:[59,0], F2:[60,0], F3:[61,0], F4:[62,0], F5:[63,0], F6:[64,0], F7:[65,0], F8:[66,0], F9:[67,0], F10:[68,0], F11:[87,0], F12:[88,0],
+    ControlRight:[29,1], AltRight:[56,1], Home:[71,1], ArrowUp:[72,1], PageUp:[73,1], ArrowLeft:[75,1], ArrowRight:[77,1],
+    End:[79,1], ArrowDown:[80,1], PageDown:[81,1], Insert:[82,1], Delete:[83,1], MetaLeft:[91,1], MetaRight:[92,1],
+  };
+  const heldKeys = new Set();
+  const sendKey = (e, down) => {
+    if (!dc || dc.readyState !== "open") return;
+    const m = SC[e.code]; if (!m) return;
+    e.preventDefault();
+    if (down) heldKeys.add(e.code); else heldKeys.delete(e.code);
+    const b = new ArrayBuffer(5), dv = new DataView(b);
+    dv.setUint8(0, 5); dv.setUint16(1, m[0], true); dv.setUint8(3, down ? 1 : 0); dv.setUint8(4, m[1]);
+    sendBin(b);
+  };
+  const releaseHeld = () => {
+    for (const code of [...heldKeys]) {
+      const m = SC[code]; if (!m) continue;
+      const b = new ArrayBuffer(5), dv = new DataView(b);
+      dv.setUint8(0, 5); dv.setUint16(1, m[0], true); dv.setUint8(3, 0); dv.setUint8(4, m[1]);
+      sendBin(b);
+    }
+    heldKeys.clear();
+  };
+  window.addEventListener("keydown", e => sendKey(e, true));
+  window.addEventListener("keyup", e => sendKey(e, false));
+  window.addEventListener("blur", releaseHeld);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) releaseHeld(); });
+
+  $("btn-lock").onclick = () => { if (document.pointerLockElement === v) document.exitPointerLock(); else v.requestPointerLock?.(); };
+  document.addEventListener("pointerlockchange", () => $("btn-lock").classList.toggle("on", document.pointerLockElement === v));
+  $("btn-mute").onclick = () => { muted = !muted; v.muted = muted; $("btn-mute").textContent = muted ? "Audio: Off" : "Audio: On"; };
+  $("btn-clip").onclick = async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (!txt) return;
+      const enc = new TextEncoder().encode(txt);
+      const b = new Uint8Array(1 + enc.length); b[0] = 8; b.set(enc, 1);
+      sendBin(b.buffer);
+    } catch (e) { console.warn("clipboard read failed:", e); }
+  };
+  $("sel-mon").onchange = () => sendBin(new Uint8Array([9, Number($("sel-mon").value)]).buffer);
+
+  async function refreshMonitors() {
+    try {
+      const st = await (await fetch(`${apiBase}/stats`, { credentials: "include" })).json();
+      if (st.encoder) $("st-enc").textContent = `${st.encoder} (${(st.encodeUs / 1000).toFixed(1)} ms)`;
+      if (Array.isArray(st.monitors) && st.monitors.length > 1) {
+        const sel = $("sel-mon"); sel.style.display = "inline-block";
+        sel.replaceChildren(...st.monitors.map(m => {
+          const opt = document.createElement("option");
+          opt.value = String(Number(m.index) || 0);
+          opt.textContent = `Display ${(Number(m.index) || 0) + 1} (${Number(m.width) || 0}×${Number(m.height) || 0})`;
+          if (m.index === st.monitor) opt.selected = true;
+          return opt;
+        }));
+      }
+    } catch {}
+  }
+
+  async function connect() {
+    if (pc) { pc.close(); pc = null; }
+    $("st-state").textContent = "Connecting…";
+    pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] });
+    const vtx = pc.addTransceiver("video", { direction: "recvonly" });
+    if (vtx.setCodecPreferences && RTCRtpReceiver.getCapabilities) {
+      const h264 = (RTCRtpReceiver.getCapabilities("video")?.codecs || []).filter(c => c.mimeType.toLowerCase() === "video/h264");
+      if (h264.length) vtx.setCodecPreferences(h264);
+    }
+    pc.addTransceiver("audio", { direction: "recvonly" });
+    dc = pc.createDataChannel("input", { ordered: true });
+    dc.binaryType = "arraybuffer";
+    pc.onconnectionstatechange = () => { $("st-state").textContent = pc.connectionState; if (pc.connectionState === "connected") refreshMonitors(); };
+    dc.onmessage = ev => {
+      const dv = new DataView(ev.data);
+      const t = dv.getUint8(0);
+      if (t === 6 && ev.data.byteLength === 9) {
+        const sentUs = Number(dv.getBigUint64(1, true));
+        $("st-rtt").textContent = ((performance.now() * 1000 - sentUs) / 1000).toFixed(1) + " ms";
+      } else if (t === 7 && ev.data.byteLength === 13) {
+        $("st-enc").textContent = (dv.getUint32(1, true) / 1000).toFixed(2) + " ms";
+      } else if (t === 8 && ev.data.byteLength > 1) {
+        const txt = new TextDecoder().decode(new Uint8Array(ev.data, 1));
+        navigator.clipboard?.writeText?.(txt).catch(() => {});
+      }
+    };
+    const mediaStream = new MediaStream();
+    v.srcObject = mediaStream;
+    pc.ontrack = ev => {
+      mediaStream.addTrack(ev.track);
+      if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0;
+      if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+      v.muted = muted;
+      v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await new Promise(resolve => {
+      if (pc.iceGatheringState === "complete") return resolve();
+      pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") resolve(); });
+      setTimeout(resolve, 600);
+    });
+    const res = await fetch(`${apiBase}/offer`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/sdp" }, body: pc.localDescription.sdp });
+    if (!res.ok) { $("st-state").textContent = "Error " + res.status; return; }
+    await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
+  }
+
+  setInterval(async () => {
+    if (dc && dc.readyState === "open") {
+      const b = new ArrayBuffer(9), dv = new DataView(b);
+      dv.setUint8(0, 6); dv.setBigUint64(1, BigInt(Math.round(performance.now() * 1000)), true);
+      dc.send(b);
+    }
+    if (!pc) return;
+    const rep = await pc.getStats();
+    rep.forEach(s => {
+      if (s.type === "inbound-rtp" && s.kind === "video") {
+        const now = performance.now();
+        if (s.framesPerSecond != null) $("st-fps").textContent = Math.round(s.framesPerSecond);
+        if (lastStats) {
+          const dt = (now - lastStats.t) / 1000;
+          if (dt > 0) $("st-br").textContent = ((s.bytesReceived - lastStats.b) * 8 / dt / 1e6).toFixed(1) + " Mbps";
+        }
+        lastStats = { t: now, b: s.bytesReceived };
+      }
+    });
+  }, 1000);
+
+  $("btn-go").onclick = connect;
+})();
+</script>
+</body>
+</html>

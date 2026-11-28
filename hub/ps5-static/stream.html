@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beam PS5</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden;user-select:none;font-family:system-ui,-apple-system,sans-serif;color:#fff}
+#stage{position:fixed;inset:0;background:#000;overflow:hidden}
+video{position:absolute;inset:0;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block;background:#000}
+#unmute{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:10px 20px;border-radius:999px;border:0;background:#f5f7fc;color:#090b10;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 10px 26px -8px rgba(0,0,0,.65);z-index:10}
+#unmute[hidden]{display:none}
+#pad-hint{position:fixed;bottom:14px;right:16px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),inset 0 0 0 1px rgba(255,255,255,.12);color:rgba(240,244,255,.86);font-size:12px;pointer-events:none;backdrop-filter:blur(24px) saturate(1.8);transition:opacity .3s;opacity:0}
+#pad-hint.show{opacity:1}
+</style>
+<script src="config.js"></script>
+</head>
+<body>
+<div id="stage">
+  <video id="vid" autoplay playsinline></video>
+  <button id="unmute" type="button" hidden>Click to enable audio</button>
+  <div id="pad-hint"></div>
+</div>
+<script src="stream.js"></script>
+</body>
+</html>

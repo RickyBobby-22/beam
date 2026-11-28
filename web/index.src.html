@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07090e">
+<title>Beam</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&family=Inter+Tight:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="beam.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="spBlue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#64d2ff" stop-opacity=".28"/><stop offset="1" stop-color="#64d2ff" stop-opacity="0"/></linearGradient>
+<!--ICONS-->
+</defs></svg>
+<svg id="lg-defs" width="0" height="0" style="position:absolute" aria-hidden="true"><defs></defs></svg>
+
+<div id="root">
+<div class="bg-stage" aria-hidden="true"><div class="bg-wall" id="bgwall"></div></div>
+
+<div class="shell">
+  <div class="side-wrap">
+  <aside class="side glass" aria-label="Devices">
+    <div class="brand"><b id="brand-name">Beam</b><span class="live-tag" id="relay-pill">Connecting…</span></div>
+    <label class="search"><svg class="ph"><use href="#ph-magnifying-glass"/></svg><input id="q" placeholder="Search" aria-label="Search devices" autocomplete="off"><kbd>/</kbd></label>
+    <div class="list"><button class="row" id="row-all" type="button"><span class="ic"><svg class="ph"><use href="#ph-house"/></svg></span><span class="nm">All devices</span><span class="ms" id="count"></span></button></div>
+    <div id="groups" style="display:flex;flex-direction:column;gap:12px"></div>
+    <div class="list"><button class="row add-row" type="button" data-open-add><span class="ic"><svg class="ph"><use href="#ph-plus"/></svg></span><span class="nm">Add a device</span></button></div>
+    <div class="side-foot">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <div style="min-width:0;display:flex;flex-direction:column;gap:2px">
+          <b id="relay-text">Connecting to relay…</b>
+          <span id="who"></span>
+        </div>
+        <button class="btn icon" type="button" data-open-settings title="Settings" aria-label="Settings" style="width:30px;height:30px;flex-shrink:0"><svg class="ph" style="width:15px;height:15px"><use href="#ph-gear-six"/></svg></button>
+      </div>
+    </div>
+  </aside>
+  </div>
+
+  <main class="main">
+    <div class="mobile-head glass">
+      <div class="mh-top">
+        <b id="m-brand-name">Beam</b>
+        <span class="live-tag" id="m-relay-pill">Connecting…</span>
+        <button class="btn icon" type="button" data-open-settings aria-label="Settings"><svg class="ph"><use href="#ph-gear-six"/></svg></button>
+        <button class="btn icon" type="button" data-open-add aria-label="Add a device"><svg class="ph"><use href="#ph-plus"/></svg></button>
+      </div>
+      <div class="mh-strip" id="m-hosts" aria-label="Devices"></div>
+    </div>
+
+    <div class="topbar">
+      <div class="crumb" id="crumb"></div>
+      <div class="tabs glass refract" role="tablist" aria-label="Views and open sessions" id="tabs">
+        <span class="lens glass" id="tab-lens" aria-hidden="true"></span>
+      </div>
+      <div class="top-right" aria-hidden="true"></div>
+    </div>
+    <div id="banner"></div>
+    <section id="view-host"></section>
+    <section id="view-all" hidden></section>
+  </main>
+</div>
+
+<!-- add / pair a computer -->
+<div class="scrim" id="add" hidden>
+  <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="add-t">
+    <div class="sheet-top">
+      <div class="steps-dots" id="add-dots"><i class="on"></i><i></i><i></i></div>
+      <button class="close-btn" type="button" id="add-x" aria-label="Close">&times;</button>
+    </div>
+    <div id="add-1">
+      <h3 id="add-t">Add a device</h3>
+      <div class="seg" id="add-kind" role="group" aria-label="Device type" style="margin-top:12px">
+        <button type="button" data-add-kind="pc" aria-pressed="true">Windows PC</button>
+        <button type="button" data-add-kind="shell" aria-pressed="false">Linux server</button>
+        <button type="button" data-add-kind="ps5" aria-pressed="false" id="add-kind-ps5" hidden>PlayStation 5</button>
+      </div>
+      <div id="add-1-pc">
+        <p style="margin-top:10px">Beam Setup installs what the PC needs (Sunshine, Moonlight Web and the small Beam agent) and links it to your account. No ports to open, no VPN.</p>
+        <ol class="muted" style="margin:12px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
+          <li>Download Beam Setup on the PC you want to stream from (Windows 10 or 11, 64-bit).</li>
+          <li>Double-click it and allow it to make changes.</li>
+          <li>Come back here and confirm the PC.</li>
+        </ol>
+        <p class="muted" style="margin-top:12px">Not on that PC right now? Download it anyway and copy it over. It works for 15 minutes and only once.</p>
+      </div>
+      <div id="add-1-shell" hidden>
+        <p style="margin-top:10px">Installs the tiny Beam Linux agent as a systemd service for browser terminal access (Proxmox LXCs, VMs, servers). Uses your Linux login password as a second factor.</p>
+        <ol class="muted" style="margin:12px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
+          <li>Generate a one-time install command below (valid for 15 minutes).</li>
+          <li>Run it on the Linux machine (x86_64 or arm64 with systemd).</li>
+          <li>Come back here and confirm the server.</li>
+        </ol>
+      </div>
+      <div id="add-1-ps5" hidden>
+        <p style="margin-top:10px">Bridges your PlayStation 5 directly to WebRTC (zero re-encoding, gamepad input, Wake &amp; Rest Mode) via a Windows PC on the same local network.</p>
+        <ol class="muted" style="margin:12px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
+          <li>Download <b>Beam PS5 Setup</b> on a Windows PC on the same LAN as your PS5.</li>
+          <li>Run it and either import from <code>chiaki-ng</code> or pair directly with your PS5's 8-digit Remote Play PIN.</li>
+          <li>Come back here and confirm your PlayStation 5.</li>
+        </ol>
+      </div>
+    </div>
+    <div id="add-2" hidden>
+      <div id="add-wait">
+        <h3 id="add-wait-t">Run Beam Setup on that PC</h3>
+        <p style="margin-top:6px" id="add-wait-p">It takes a few minutes. This page notices when the PC checks in.</p>
+        <div id="add-cmd-wrap" hidden style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
+          <pre id="add-cmd" style="margin:0;padding:10px 12px;border-radius:12px;background:rgba(0,0,0,.38);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14);font:12.5px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;user-select:all"></pre>
+          <button class="btn" type="button" id="add-copy" style="align-self:flex-start"><svg class="ph"><use href="#ph-copy"/></svg>Copy command</button>
+        </div>
+        <div class="waiting" style="margin-top:16px"><i></i><span id="add-wait-s">Waiting for the PC to check in</span></div>
+        <p class="muted" id="add-left" style="margin-top:10px;text-align:center"></p>
+      </div>
+      <div id="add-found" hidden>
+        <h3>Is <span id="add-found-name"></span> yours?</h3>
+        <p style="margin-top:6px">A device just checked in with your setup code. Confirm it if it's the one you set up. If not, close this and remove it.</p>
+      </div>
+    </div>
+    <div id="add-3" hidden>
+      <h3 id="add-done-t">Added</h3>
+      <p style="margin-top:6px" id="add-done-p"></p>
+    </div>
+    <div class="err" id="add-err" hidden></div>
+    <div class="acts">
+      <button class="btn" type="button" id="add-cancel">Cancel</button>
+      <button class="btn act" type="button" id="add-download">Download Beam Setup</button>
+      <button class="btn act" type="button" id="add-next" hidden>Yes, it's mine</button>
+    </div>
+  </div>
+</div>
+
+<!-- settings -->
+<div class="scrim" id="settings" hidden>
+  <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="set-t">
+    <div class="sheet-top">
+      <h3 id="set-t">Settings</h3>
+      <button class="close-btn" type="button" id="set-x" aria-label="Close">&times;</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="toggle-row">
+        <span class="tr-ic"><svg class="ph"><use href="#ph-game-controller"/></svg></span>
+        <span class="tr-tx"><b>Console Remote Play (PS5)</b><small>Show PlayStation consoles and the PS5 setup wizard. Hidden by default.</small></span>
+        <button class="sw" type="button" role="switch" id="pref-consoles" aria-label="Console Remote Play" aria-checked="false"></button>
+      </div>
+      <div class="info-row">
+        <span>License &amp; source</span>
+        <span><a href="https://github.com/RickyBobby-22/beam" target="_blank" rel="noopener">Beam on GitHub (AGPL-3.0)</a></span>
+      </div>
+    </div>
+    <div class="acts">
+      <button class="btn act" type="button" id="set-done">Done</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
+</div>
+
+<!-- live sessions (outside #root so fitScreen zoom never scales the video stream) -->
+<div class="session" id="session" hidden>
+  <div class="edge" id="edge"></div>
+  <button class="edge-hint" id="edge-hint" type="button" aria-label="Show session controls"></button>
+  <div class="sbar glass" id="sbar" role="toolbar" aria-label="Session controls">
+    <div class="sbar-left">
+      <button class="sb brand-b" type="button" id="sb-home" title="Back to devices (sessions keep running)"><svg class="ph"><use href="#ph-house"/></svg><span id="sb-brand">Beam</span></button>
+      <span class="sep"></span>
+      <div class="sbar-tabs" id="sb-tabs" role="tablist" aria-label="Open sessions"></div>
+      <span style="position:relative;display:inline-flex">
+        <button class="sb icon-only" type="button" id="sb-add" title="Open another device" aria-label="Open another device" aria-haspopup="menu" aria-expanded="false"><svg class="ph"><use href="#ph-plus"/></svg></button>
+        <div class="menu glass left" id="quick-menu" role="menu"></div>
+      </span>
+    </div>
+    <div class="sbar-right">
+      <button class="sb" type="button" id="sb-full"><svg class="ph"><use href="#ph-arrows-out"/></svg><span class="lbl">Fullscreen</span></button>
+      <span style="position:relative;display:inline-flex">
+        <button class="sb" type="button" id="sb-keys" aria-haspopup="menu" aria-expanded="false"><svg class="ph"><use href="#ph-keyboard"/></svg><span class="lbl">Keys</span><svg class="ph" style="width:12px;height:12px"><use href="#ph-caret-down"/></svg></button>
+        <div class="menu glass" id="keys-menu" role="menu"></div>
+      </span>
+      <button class="sb" type="button" id="sb-clip" aria-expanded="false" hidden><svg class="ph"><use href="#ph-clipboard-text"/></svg><span class="lbl">Clipboard</span><span class="clip-dot" id="clip-dot"></span></button>
+      <button class="sb" type="button" id="sb-stats" aria-pressed="false"><svg class="ph"><use href="#ph-chart-line"/></svg><span class="lbl">Stats</span></button>
+      <span class="sep"></span>
+      <button class="sb exit" type="button" id="sb-exit"><svg class="ph"><use href="#ph-sign-out"/></svg><span class="lbl">Disconnect</span></button>
+    </div>
+  </div>
+  <div class="stage" id="stage">
+    <div id="frames" style="position:absolute;inset:0"></div>
+    <div class="statov glass" id="statov" hidden>
+      <span class="t">Stream</span>
+      <span>Latency</span><b id="st-lat">–</b>
+      <span>Frame rate</span><b id="st-fps">–</b>
+      <span>Bitrate</span><b id="st-br">–</b>
+      <span>Decode</span><b id="st-dec">–</b>
+      <span>Frames dropped</span><b id="st-drop">–</b>
+      <span>Codec</span><b id="st-codec">–</b>
+      <span>Route</span><b id="st-route">–</b>
+    </div>
+    <div class="connecting" id="connecting" hidden>
+      <div class="conn-card glass" role="status" aria-live="polite">
+        <h3 id="conn-title">Connecting</h3>
+        <div class="step" data-i="0"><span class="si"></span><span class="tx"></span></div>
+        <div class="step" data-i="1"><span class="si"></span><span class="tx"></span></div>
+        <div class="step" data-i="2"><span class="si"></span><span class="tx"></span></div>
+        <div class="logline" id="conn-log"></div>
+        <div class="err" id="conn-err" hidden></div>
+        <div class="cta" style="margin-top:4px">
+          <button class="btn" type="button" id="conn-cancel">Cancel</button>
+          <button class="btn" type="button" id="conn-details" hidden>Show details</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="beam.js"></script>
+</body>
+</html>

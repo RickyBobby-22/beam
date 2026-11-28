@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Beam Latency Flip Target</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #888; display: grid; place-items: center; font: 600 24px system-ui; user-select: none; cursor: crosshair; }
+</style>
+</head>
+<body>
+<div id="msg">Click anywhere (or press F11 for fullscreen) to flip black/white</div>
+<script>
+  let white = false;
+  document.addEventListener("pointerdown", () => {
+    white = !white;
+    document.body.style.background = white ? "#ffffff" : "#000000";
+    document.getElementById("msg").style.color = white ? "#222" : "#666";
+  });
+</script>
+</body>
+</html>

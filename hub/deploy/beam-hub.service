@@ -1,0 +1,36 @@
+# Hardened systemd unit for beam-hub. Expects:
+#   - a "beam" system user:          useradd --system --home /opt/beam --shell /usr/sbin/nologin beam
+#   - the code in /opt/beam/app (root-owned, read-only to beam): hub/ and web/dist/
+#   - a writable data folder:        install -d -o beam -g beam -m 700 /opt/beam/data
+#   - settings in /etc/beam/beam-hub.env (root, mode 600), see beam-hub.env.example
+# Put it behind cloudflared; beam-hub itself listens on 127.0.0.1 only.
+[Unit]
+Description=beam-hub (Beam remote desktops: accounts, devices, agent tunnels)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=beam
+Group=beam
+EnvironmentFile=/etc/beam/beam-hub.env
+ExecStart=/usr/bin/node /opt/beam/app/hub/beam-hub.js
+Restart=always
+RestartSec=3
+# hardening: beam-hub can only write its data folder
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/beam/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

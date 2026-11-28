@@ -1,0 +1,11 @@
+.git
+.github
+engine/build-*
+hub/files/*.exe
+hub/files/beam-agent-*
+hub/files/*.cmd
+hub/moonlight-static
+hub/shell-static/vendor
+web/dist
+*.env
+beam-hub.env
