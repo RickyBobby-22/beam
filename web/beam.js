@@ -681,7 +681,7 @@
         const resOpts = [["native", "This screen"], ["720p", "720p"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]];
         const fpsOpts = [["30", "30 fps"], ["60", "60 fps"], ["120", "120 fps"]];
         const brOpts = [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]];
-        const fitOpts = [["contain", "Fit screen"], ["cover", "Fill screen"]];
+        const fitOpts = [["contain", "Fit screen"], ["cover", "Fill screen"], ["fill", "Stretch"]];
         const mk = (k, opts, curVal) => opts.map(([v, lbl]) => {
             const on = String(curVal) === v;
             return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-qual-k="${k}" data-qual-v="${v}">${on ? "● " : ""}${lbl}</button>`;
@@ -697,10 +697,19 @@
     $("qual-menu").addEventListener("click", e => {
         const s = cur(), b = s && bridge(s); const t = e.target.closest("[data-qual-k]"); if (!t || !s) return;
         const k = t.dataset.qualK, v = t.dataset.qualV;
-        if (k === "res") { setPref(s.hostId, "res", v); b?.setStreamConfig?.({ videoSize: v }); }
-        else if (k === "fps") { setPref(s.hostId, "fps", v); b?.setStreamConfig?.({ fps: v }); }
-        else if (k === "bitrate") { setPref(s.hostId, "bitrate", v); b?.setStreamConfig?.({ bitrate: v }); }
-        else if (k === "fit") { b?.setStreamConfig?.({ fit: v }); }
+        const lbl = t.textContent.replace(/^●\s*/, "");
+        if (k === "res") setPref(s.hostId, "res", v);
+        else if (k === "fps") setPref(s.hostId, "fps", v);
+        else if (k === "bitrate") setPref(s.hostId, "bitrate", v);
+        if (!b?.setStreamConfig) {
+            toast("Reconnect once to enable live stream settings");
+        } else {
+            if (k === "res") b.setStreamConfig({ videoSize: v });
+            else if (k === "fps") b.setStreamConfig({ fps: v });
+            else if (k === "bitrate") b.setStreamConfig({ bitrate: v });
+            else if (k === "fit") b.setStreamConfig({ fit: v });
+            toast(lbl);
+        }
         renderQualMenu(s);
         closeMenus();
         focusFrame(s);

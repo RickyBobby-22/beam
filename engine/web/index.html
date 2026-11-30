@@ -65,13 +65,15 @@
   const apiBase = location.pathname.includes("/d/") ? location.pathname.replace(/\/engine\/?(index\.html)?$/, "/api/engine") : "/api";
 
   function sendStreamConfig(opts = {}) {
-    if (opts.fps != null) curFps = Math.max(15, Math.min(144, parseInt(opts.fps, 10) || curFps));
-    if (opts.bitrate != null) curBitrate = Math.max(1000, Math.min(60000, parseInt(opts.bitrate, 10) || curBitrate));
-    if (opts.videoSize != null) curVideoSize = String(opts.videoSize).toLowerCase();
-    if (opts.fit === "contain" || opts.fit === "cover") {
+    let reconfig = false;
+    if (opts.fps != null) { curFps = Math.max(15, Math.min(144, parseInt(opts.fps, 10) || curFps)); reconfig = true; }
+    if (opts.bitrate != null) { curBitrate = Math.max(1000, Math.min(60000, parseInt(opts.bitrate, 10) || curBitrate)); reconfig = true; }
+    if (opts.videoSize != null) { curVideoSize = String(opts.videoSize).toLowerCase(); reconfig = true; }
+    if (opts.fit === "contain" || opts.fit === "cover" || opts.fit === "fill") {
       curFit = opts.fit;
       v.style.objectFit = curFit;
     }
+    if (!reconfig && opts.fit != null) return;
     const dpr = window.devicePixelRatio || 1;
     let maxW = Math.round(window.innerWidth * dpr), maxH = Math.round(window.innerHeight * dpr);
     if (curVideoSize === "720p") { maxW = 1280; maxH = 720; }
@@ -93,7 +95,11 @@
     const vw = v.videoWidth || r.width, vh = v.videoHeight || r.height;
     const ar = vw / vh, br = r.width / r.height;
     let rw = r.width, rh = r.height, ox = r.left, oy = r.top;
-    if (br > ar) { rw = rh * ar; ox += (r.width - rw) / 2; } else { rh = rw / ar; oy += (r.height - rh) / 2; }
+    if (curFit === "cover") {
+      if (br > ar) { rh = rw / ar; oy += (r.height - rh) / 2; } else { rw = rh * ar; ox += (r.width - rw) / 2; }
+    } else if (curFit !== "fill") {
+      if (br > ar) { rw = rh * ar; ox += (r.width - rw) / 2; } else { rh = rw / ar; oy += (r.height - rh) / 2; }
+    }
     const nx = Math.max(0, Math.min(1, (e.clientX - ox) / rw));
     const ny = Math.max(0, Math.min(1, (e.clientY - oy) / rh));
     return [Math.round(nx * 65535), Math.round(ny * 65535)];
