@@ -38,9 +38,9 @@ std::vector<MonitorInfo> DxgiCapture::listMonitors() const {
     if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) return out;
     int idx = 0;
     IDXGIAdapter1* adapter = nullptr;
-    for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+    for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, &adapter)) && adapter; ++a) {
         IDXGIOutput* output = nullptr;
-        for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+        for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)) && output; ++o) {
             DXGI_OUTPUT_DESC d{};
             if (SUCCEEDED(output->GetDesc(&d)) && d.AttachedToDesktop) {
                 char nm[64] = "";
@@ -73,9 +73,9 @@ bool DxgiCapture::init(int monitorIndex, std::string& err) {
     IDXGIOutput* chosenOutput = nullptr;
     int idx = 0;
     IDXGIAdapter1* adapter = nullptr;
-    for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+    for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, &adapter)) && adapter; ++a) {
         IDXGIOutput* output = nullptr;
-        for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+        for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)) && output; ++o) {
             DXGI_OUTPUT_DESC d{};
             if (SUCCEEDED(output->GetDesc(&d)) && d.AttachedToDesktop) {
                 if (idx == monitorIndex_ || !chosenOutput) {

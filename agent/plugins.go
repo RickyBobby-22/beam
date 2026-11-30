@@ -316,20 +316,17 @@ func (ps *pluginSupervisor) runPlugin(name string, stop <-chan struct{}) {
 		case "ps5":
 			args = []string{"serve", "-dir", ps.dir, "-port", fmt.Sprintf("%d", ps.c.PS5Port), "-agent", self}
 		}
-		cmd := exec.Command(dst, args...)
-		cmd.Dir = ps.dir
-		cmd.Env = append(os.Environ(), "BEAM_LOCAL_TOKEN="+localToken)
+		env := append(os.Environ(), "BEAM_LOCAL_TOKEN="+localToken)
 		start := time.Now()
-		if err := cmd.Start(); err != nil {
+		waitFn, killFn, err := startPluginProcess(name, dst, args, ps.dir, env)
+		if err != nil {
 			log.Printf("plugin %s start failed: %v", name, err)
 		} else {
 			done := make(chan error, 1)
-			go func() { done <- cmd.Wait() }()
+			go func() { done <- waitFn() }()
 			select {
 			case <-stop:
-				if cmd.Process != nil {
-					_ = cmd.Process.Kill()
-				}
+				killFn()
 				<-done
 				return
 			case err := <-done:
