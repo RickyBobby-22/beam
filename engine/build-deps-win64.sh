@@ -44,6 +44,7 @@ if [ ! -f "$DEPS/build-ldc-win64/libdatachannel.a" ]; then
   cmake -S "$DEPS/libdatachannel" -B "$DEPS/build-ldc-win64" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DBUILD_SHARED_LIBS=OFF \
     -DBUILD_SHARED_DEPS_LIBS=OFF \
     -DNO_EXAMPLES=ON \
