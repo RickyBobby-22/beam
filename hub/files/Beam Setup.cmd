@@ -172,9 +172,11 @@ if ($LASTEXITCODE -ne 0) { Fail ("Beam didn't accept this PC: " + ($out -join ' 
 $reg = ($out | Select-Object -Last 1) | ConvertFrom-Json
 Ok "Registered as $env:COMPUTERNAME for $($reg.owner)."
 
-# WebRTC (direct video) needs inbound UDP for Moonlight Web only.
+# WebRTC (direct video) needs inbound UDP for Moonlight Web and Beam Engine.
 Get-NetFirewallRule -DisplayName 'Beam (Moonlight Web video)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'Beam (Moonlight Web video)' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 40000-40010 -Program (Join-Path $mwDir 'web-server.exe') -ErrorAction Stop | Out-Null
+Get-NetFirewallRule -DisplayName 'Beam (Engine WebRTC)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName 'Beam (Engine WebRTC)' -Direction Inbound -Action Allow -Protocol UDP -Program (Join-Path $beamDir 'plugins\beam-engine.exe') -ErrorAction SilentlyContinue | Out-Null
 
 # Background task: starts with Windows, restarts if it stops.
 $action = New-ScheduledTaskAction -Execute $agent -Argument "run -dir `"$beamDir`"" -WorkingDirectory $beamDir
@@ -184,6 +186,23 @@ $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAcc
 Register-ScheduledTask -TaskPath '\Beam\' -TaskName 'Beam Agent' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force -ErrorAction Stop | Out-Null
 Start-ScheduledTask -TaskPath '\Beam\' -TaskName 'Beam Agent'
 Ok "The Beam agent runs in the background and starts with Windows."
+
+# System tray app (same unified binary in Program Files, runs in interactive user session).
+$trayDir = Join-Path $env:ProgramFiles 'Beam'
+New-Item -ItemType Directory -Force $trayDir | Out-Null
+$trayExe = Join-Path $trayDir 'beam.exe'
+Get-Process beam, beam-tray -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$trayDir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+Copy-Item -Force $agent $trayExe
+& icacls.exe $trayExe /reset | Out-Null
+if (Test-Path $trayExe) {
+    $tAction = New-ScheduledTaskAction -Execute $trayExe -Argument 'tray' -WorkingDirectory $trayDir
+    $tTrigger = New-ScheduledTaskTrigger -AtLogOn
+    $tSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    $tPrincipal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+    Register-ScheduledTask -TaskPath '\Beam\' -TaskName 'Beam Tray' -Action $tAction -Trigger $tTrigger -Settings $tSettings -Principal $tPrincipal -Force -ErrorAction SilentlyContinue | Out-Null
+    Start-ScheduledTask -TaskPath '\Beam\' -TaskName 'Beam Tray' -ErrorAction SilentlyContinue
+    Ok "Beam system tray app installed."
+}
 
 # ---------- 3. Pair ----------
 Title "3. Pairing Sunshine with Moonlight Web (automatic)"
