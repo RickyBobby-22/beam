@@ -17,6 +17,7 @@ int64_t nowUs() {
 }
 
 DxgiCapture::~DxgiCapture() {
+    restoreDisplayMode();
     shutdown();
 }
 
@@ -127,6 +128,11 @@ bool DxgiCapture::init(int monitorIndex, std::string& err) {
     dev_->QueryInterface(__uuidof(ID3D11VideoDevice), reinterpret_cast<void**>(&vidDev_));
     ctx_->QueryInterface(__uuidof(ID3D11VideoContext), reinterpret_cast<void**>(&vidCtx_));
 
+    DXGI_OUTPUT_DESC chosenDesc{};
+    if (SUCCEEDED(chosenOutput->GetDesc(&chosenDesc))) {
+        deviceName_ = chosenDesc.DeviceName;
+    }
+
     hr = chosenOutput->QueryInterface(__uuidof(IDXGIOutput1), reinterpret_cast<void**>(&output1_));
     chosenOutput->Release();
     if (FAILED(hr)) {
@@ -135,6 +141,58 @@ bool DxgiCapture::init(int monitorIndex, std::string& err) {
     }
 
     return initDuplication(err);
+}
+
+bool DxgiCapture::setDisplayMode(uint32_t w, uint32_t h) {
+    if (deviceName_.empty()) return false;
+    if (w == 0 || h == 0) {
+        restoreDisplayMode();
+        return true;
+    }
+    if (!modeChanged_) {
+        DEVMODEW cur{};
+        cur.dmSize = sizeof(cur);
+        if (EnumDisplaySettingsW(deviceName_.c_str(), ENUM_CURRENT_SETTINGS, &cur)) {
+            origMode_ = cur;
+        }
+    }
+    DEVMODEW best{};
+    bool found = false;
+    for (DWORD i = 0;; ++i) {
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        if (!EnumDisplaySettingsW(deviceName_.c_str(), i, &dm)) break;
+        if (dm.dmPelsWidth == w && dm.dmPelsHeight == h && dm.dmBitsPerPel == 32) {
+            if (!found || dm.dmDisplayFrequency > best.dmDisplayFrequency) {
+                best = dm;
+                found = true;
+            }
+        }
+    }
+    if (!found) {
+        std::fprintf(stderr, "[beam-engine] no supported display mode for %ux%u\n", w, h);
+        return false;
+    }
+    best.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    LONG r = ChangeDisplaySettingsExW(deviceName_.c_str(), &best, nullptr, 0, nullptr);
+    if (r != DISP_CHANGE_SUCCESSFUL) {
+        std::fprintf(stderr, "[beam-engine] ChangeDisplaySettingsExW(%ux%u) failed: %ld\n", w, h, r);
+        return false;
+    }
+    modeChanged_ = true;
+    std::printf("[beam-engine] switched host display to %ux%u @ %luHz\n", w, h, best.dmDisplayFrequency);
+    std::fflush(stdout);
+    return true;
+}
+
+void DxgiCapture::restoreDisplayMode() {
+    if (!modeChanged_ || deviceName_.empty() || origMode_.dmPelsWidth == 0) return;
+    origMode_.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    ChangeDisplaySettingsExW(deviceName_.c_str(), &origMode_, nullptr, 0, nullptr);
+    modeChanged_ = false;
+    std::printf("[beam-engine] restored host display to %lux%lu @ %luHz\n",
+                origMode_.dmPelsWidth, origMode_.dmPelsHeight, origMode_.dmDisplayFrequency);
+    std::fflush(stdout);
 }
 
 bool DxgiCapture::switchMonitor(int monitorIndex, std::string& err) {

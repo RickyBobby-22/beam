@@ -678,7 +678,8 @@
         if (!s || s.kind !== "engine") { wrap.hidden = true; return; }
         wrap.hidden = false;
         const p = prefs(s.hostId);
-        const curCfg = bridge(s)?.getStreamConfig?.() || { videoSize: p.res || "native", fps: String(p.fps || "60"), bitrate: String(p.bitrate || "20000"), fit: "contain" };
+        const curCfg = bridge(s)?.getStreamConfig?.() || { videoSize: p.res || "native", fps: String(p.fps || "60"), bitrate: String(p.bitrate || "20000"), fit: "contain", hostMode: "native" };
+        const hostOpts = [["native", "Host native"], ["1920x1080", "1920×1080 (16:9)"], ["2560x1440", "2560×1440 (16:9)"], ["1280x720", "1280×720 (16:9)"]];
         const resOpts = [["native", "This screen"], ["720p", "720p"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]];
         const fpsOpts = [["30", "30 fps"], ["60", "60 fps"], ["120", "120 fps"]];
         const brOpts = [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]];
@@ -688,7 +689,8 @@
             return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-qual-k="${k}" data-qual-v="${v}">${on ? "● " : ""}${lbl}</button>`;
         }).join("");
         $("qual-menu").innerHTML =
-            `<div class="mhd">Resolution</div>` + mk("res", resOpts, curCfg.videoSize) +
+            `<div class="mhd">Host display (auto-restores)</div>` + mk("hostMode", hostOpts, curCfg.hostMode || "native") +
+            `<div class="msep"></div><div class="mhd">Stream resolution</div>` + mk("res", resOpts, curCfg.videoSize) +
             `<div class="msep"></div><div class="mhd">Frame rate</div>` + mk("fps", fpsOpts, curCfg.fps) +
             `<div class="msep"></div><div class="mhd">Bitrate</div>` + mk("bitrate", brOpts, curCfg.bitrate) +
             `<div class="msep"></div><div class="mhd">Scaling</div>` + mk("fit", fitOpts, curCfg.fit);
@@ -705,7 +707,13 @@
         if (!b?.setStreamConfig) {
             toast("Reconnect once to enable live stream settings");
         } else {
-            if (k === "res") b.setStreamConfig({ videoSize: v });
+            if (k === "hostMode") {
+                b.setHostDisplayMode?.(v);
+                if (v === "1920x1080") b.setStreamConfig({ videoSize: "1080p" });
+                else if (v === "2560x1440") b.setStreamConfig({ videoSize: "1440p" });
+                else if (v === "1280x720") b.setStreamConfig({ videoSize: "720p" });
+            }
+            else if (k === "res") b.setStreamConfig({ videoSize: v });
             else if (k === "fps") b.setStreamConfig({ fps: v });
             else if (k === "bitrate") b.setStreamConfig({ bitrate: v });
             else if (k === "fit") b.setStreamConfig({ fit: v });

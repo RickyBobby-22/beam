@@ -62,7 +62,19 @@
   let curBitrate = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
   let curVideoSize = (qs.get("videoSize") || "native").toLowerCase();
   let curFit = "contain";
+  let curHostMode = "native";
   const apiBase = location.pathname.includes("/d/") ? location.pathname.replace(/\/engine\/?(index\.html)?$/, "/api/engine") : "/api";
+
+  function setHostDisplayMode(mode) {
+    curHostMode = mode || "native";
+    let w = 0, h = 0;
+    if (curHostMode === "1920x1080") { w = 1920; h = 1080; }
+    else if (curHostMode === "2560x1440") { w = 2560; h = 1440; }
+    else if (curHostMode === "1280x720") { w = 1280; h = 720; }
+    const b = new ArrayBuffer(5), dv = new DataView(b);
+    dv.setUint8(0, 12); dv.setUint16(1, w, true); dv.setUint16(3, h, true);
+    sendBin(b);
+  }
 
   function sendStreamConfig(opts = {}) {
     let reconfig = false;
@@ -423,8 +435,9 @@
     sendClipboard,
     switchMonitor,
     refreshMonitors,
+    setHostDisplayMode,
     setStreamConfig: sendStreamConfig,
-    getStreamConfig: () => ({ videoSize: curVideoSize, fps: String(curFps), bitrate: String(curBitrate), fit: curFit }),
+    getStreamConfig: () => ({ videoSize: curVideoSize, fps: String(curFps), bitrate: String(curBitrate), fit: curFit, hostMode: curHostMode }),
     monitors: () => ({ monitors: cachedMonitors, active: activeMonitor }),
     hasClipboard: () => false,
     toggleClipboard: () => false,

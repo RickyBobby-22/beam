@@ -29,6 +29,8 @@ public:
     bool init(int monitorIndex, std::string& err);
     bool switchMonitor(int monitorIndex, std::string& err);
     bool setTargetBounds(uint32_t maxW, uint32_t maxH);
+    bool setDisplayMode(uint32_t w, uint32_t h);
+    void restoreDisplayMode();
     void shutdown();
 
     bool acquire(uint32_t timeoutMs, CapturedFrame& out, std::string& err);
@@ -64,6 +66,9 @@ private:
     uint32_t maxHeight_ = 0;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
+    std::wstring deviceName_;
+    DEVMODEW origMode_{};
+    bool modeChanged_ = false;
 };
 
 int64_t nowUs();

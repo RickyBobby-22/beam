@@ -70,6 +70,10 @@ std::atomic<uint32_t> g_wantBitrateKbps{0};
 std::atomic<uint32_t> g_wantMaxW{0};
 std::atomic<uint32_t> g_wantMaxH{0};
 std::atomic<bool> g_reconfigEncoder{false};
+std::atomic<uint32_t> g_wantDispW{0};
+std::atomic<uint32_t> g_wantDispH{0};
+std::atomic<bool> g_wantDispChange{false};
+std::atomic<bool> g_wantDispRestore{false};
 std::atomic<DWORD> g_ignoreClipSeq{0};
 std::string g_agentExe;
 std::string g_agentDir;
@@ -224,6 +228,7 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
                 std::lock_guard<std::mutex> lk(g_sessMu);
                 if (g_sess == sess) {
                     g_stats.streaming.store(false, std::memory_order_release);
+                    g_wantDispRestore.store(true, std::memory_order_release);
                 }
                 std::printf("[beam-engine] video track closed\n");
                 std::fflush(stdout);
@@ -307,6 +312,15 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
                         g_wantMaxH.store(maxH, std::memory_order_release);
                     }
                     g_reconfigEncoder.store(true, std::memory_order_release);
+                    return;
+                }
+                if (n == 5 && p[0] == 12) {
+                    uint16_t dw = 0, dh = 0;
+                    std::memcpy(&dw, p + 1, 2);
+                    std::memcpy(&dh, p + 3, 2);
+                    g_wantDispW.store(dw, std::memory_order_release);
+                    g_wantDispH.store(dh, std::memory_order_release);
+                    g_wantDispChange.store(true, std::memory_order_release);
                     return;
                 }
                 beam::handleInputPacket(p, n);
@@ -408,6 +422,20 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
     DWORD lastClipSeq = GetClipboardSequenceNumber();
 
     while (g_running.load(std::memory_order_acquire)) {
+        if (g_wantDispRestore.exchange(false, std::memory_order_acq_rel)) {
+            cap.restoreDisplayMode();
+        }
+        if (g_wantDispChange.exchange(false, std::memory_order_acq_rel)) {
+            uint32_t dw = g_wantDispW.load(std::memory_order_acquire);
+            uint32_t dh = g_wantDispH.load(std::memory_order_acquire);
+            enc.reset();
+            cap.setDisplayMode(dw, dh);
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            if (initAll(cap.monitorIndex())) {
+                std::lock_guard<std::mutex> lk(g_sessMu);
+                if (g_sess) g_sess->forceIdr.store(true, std::memory_order_release);
+            }
+        }
         int wantMon = g_wantMonitor.exchange(-1, std::memory_order_acq_rel);
         if (wantMon >= 0 && wantMon != cap.monitorIndex()) {
             initAll(wantMon);
