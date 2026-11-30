@@ -190,7 +190,7 @@ if ($LASTEXITCODE -eq 0 -and (Test-Path $trayExe)) {
     $tAction = New-ScheduledTaskAction -Execute $trayExe -WorkingDirectory $trayDir
     $tTrigger = New-ScheduledTaskTrigger -AtLogOn
     $tSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-    $tPrincipal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -LogonType Interactive -RunLevel Limited
+    $tPrincipal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
     Register-ScheduledTask -TaskPath '\Beam\' -TaskName 'Beam Tray' -Action $tAction -Trigger $tTrigger -Settings $tSettings -Principal $tPrincipal -Force -ErrorAction SilentlyContinue | Out-Null
     Start-ScheduledTask -TaskPath '\Beam\' -TaskName 'Beam Tray' -ErrorAction SilentlyContinue
     Ok "Beam system tray app installed."
