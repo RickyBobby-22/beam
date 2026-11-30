@@ -184,7 +184,7 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             }
             const uint32_t ssrc = 42;
             desc.setDirection(rtc::Description::Direction::SendOnly);
-            desc.addSSRC(ssrc, "beam-video", "beam-stream", "beam-video");
+            desc.addSSRC(ssrc, "beam-video", "beam-video-s", "beam-video");
             tr->setDescription(desc);
 
             sess->video = tr;
@@ -223,7 +223,7 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             }
             const uint32_t ssrc = 43;
             desc.setDirection(rtc::Description::Direction::SendOnly);
-            desc.addSSRC(ssrc, "beam-audio", "beam-stream", "beam-audio");
+            desc.addSSRC(ssrc, "beam-audio", "beam-audio-s", "beam-audio");
             tr->setDescription(desc);
 
             sess->audio = tr;
@@ -246,17 +246,20 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
     });
 
     sess->pc->onDataChannel([sess](std::shared_ptr<rtc::DataChannel> dc) {
-        {
+        const bool isFast = (dc->label() == "input-fast");
+        if (!isFast) {
             std::lock_guard<std::mutex> lk(sess->dcMu);
             sess->dc = dc;
         }
-        dc->onOpen([]() {
-            std::printf("[beam-engine] datachannel open\n");
+        dc->onOpen([label = dc->label()]() {
+            std::printf("[beam-engine] datachannel open (%s)\n", label.c_str());
             std::fflush(stdout);
         });
-        dc->onClosed([]() {
-            beam::releaseAllModifiers();
-        });
+        if (!isFast) {
+            dc->onClosed([]() {
+                beam::releaseAllModifiers();
+            });
+        }
         dc->onMessage([dc](rtc::message_variant msg) {
             if (auto* bin = std::get_if<rtc::binary>(&msg)) {
                 const auto* p = reinterpret_cast<const uint8_t*>(bin->data());

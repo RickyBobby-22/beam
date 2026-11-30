@@ -26,7 +26,8 @@
 </style>
 </head>
 <body>
-<video id="v" autoplay playsinline tabindex="0"></video>
+<video id="v" autoplay playsinline muted tabindex="0"></video>
+<audio id="a" autoplay></audio>
 <button id="unmute" type="button" hidden>Click to enable audio</button>
 <div id="hud">
   <button id="btn-go" class="act">Connect</button>
@@ -44,7 +45,7 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const v = $("v");
+  const v = $("v"), a = $("a");
   const qs = new URLSearchParams(location.search);
   const sessionId = qs.get("beamSession") || "";
   const embedded = !!sessionId;
@@ -54,12 +55,13 @@
     try { if (embedded && window.parent !== window) window.parent.postMessage({ beam: 1, sessionId, type, ...data }, location.origin); } catch {}
   };
 
-  let pc = null, dc = null, muted = false, stopped = false, liveSent = false;
+  let pc = null, dc = null, dcFast = null, muted = false, stopped = false, liveSent = false;
   let lastRttMs = null, lastBytes = null, lastStatsAt = 0, lastDecTime = null, lastDecFrames = null;
   let cachedMonitors = [], activeMonitor = 0;
   const apiBase = location.pathname.includes("/d/") ? location.pathname.replace(/\/engine\/?(index\.html)?$/, "/api/engine") : "/api";
 
   function sendBin(buf) { if (dc && dc.readyState === "open") dc.send(buf); }
+  function sendFast(buf) { if (dcFast && dcFast.readyState === "open") dcFast.send(buf); else sendBin(buf); }
   function mousePos(e) {
     const r = v.getBoundingClientRect();
     const vw = v.videoWidth || r.width, vh = v.videoHeight || r.height;
@@ -80,11 +82,11 @@
       const [x, y] = mousePos(e);
       dv.setUint8(0, 1); dv.setUint16(1, x, true); dv.setUint16(3, y, true);
     }
-    sendBin(b);
+    sendFast(b);
   });
   v.addEventListener("pointerdown", e => {
     v.focus();
-    if (v.muted && !muted) { v.muted = false; $("unmute").hidden = true; v.play().catch(() => {}); }
+    if (a.muted && !muted) { a.muted = false; $("unmute").hidden = true; a.play().catch(() => {}); }
     sendBin(new Uint8Array([3, e.button, 1]).buffer);
   });
   v.addEventListener("pointerup", e => { sendBin(new Uint8Array([3, e.button, 0]).buffer); });
@@ -97,7 +99,7 @@
     dv.setInt16(3, Math.max(-32768, Math.min(32767, Math.round(-e.deltaY))), true);
     sendBin(b);
   }, { passive: false });
-  $("unmute").onclick = () => { muted = false; v.muted = false; $("unmute").hidden = true; v.play().catch(() => {}); v.focus(); };
+  $("unmute").onclick = () => { muted = false; a.muted = false; $("unmute").hidden = true; a.play().catch(() => {}); v.focus(); };
 
   const SC = {
     Escape:[1,0], Digit1:[2,0], Digit2:[3,0], Digit3:[4,0], Digit4:[5,0], Digit5:[6,0], Digit6:[7,0], Digit7:[8,0], Digit8:[9,0], Digit9:[10,0], Digit0:[11,0],
@@ -138,7 +140,7 @@
   const lockMouse = () => { if (document.pointerLockElement === v) document.exitPointerLock(); else v.requestPointerLock?.(); };
   $("btn-lock").onclick = lockMouse;
   document.addEventListener("pointerlockchange", () => $("btn-lock").classList.toggle("on", document.pointerLockElement === v));
-  $("btn-mute").onclick = () => { muted = !muted; v.muted = muted; $("btn-mute").textContent = muted ? "Audio: Off" : "Audio: On"; };
+  $("btn-mute").onclick = () => { muted = !muted; a.muted = muted; $("btn-mute").textContent = muted ? "Audio: Off" : "Audio: On"; };
 
   async function sendClipboard() {
     try {
@@ -202,6 +204,8 @@
       pc.addTransceiver("audio", { direction: "recvonly" });
       dc = pc.createDataChannel("input", { ordered: true });
       dc.binaryType = "arraybuffer";
+      dcFast = pc.createDataChannel("input-fast", { ordered: false, maxRetransmits: 0 });
+      dcFast.binaryType = "arraybuffer";
       dc.onopen = () => {
         const reqFps = Math.max(15, Math.min(144, parseInt(qs.get("fps") || "60", 10) || 60));
         const reqKbps = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
@@ -242,17 +246,25 @@
           navigator.clipboard?.writeText?.(txt).catch(() => {});
         }
       };
-      const mediaStream = new MediaStream();
-      v.srcObject = mediaStream;
+      const videoStream = new MediaStream();
+      const audioStream = new MediaStream();
+      v.srcObject = videoStream;
+      a.srcObject = audioStream;
       v.onplaying = () => {
         if (!liveSent) { liveSent = true; post("video"); v.focus(); }
       };
       pc.ontrack = ev => {
-        mediaStream.addTrack(ev.track);
-        // Let Chrome's adaptive jitter buffer absorb Wi-Fi/TURN jitter without dropping frames.
-        if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0.016;
-        v.muted = muted;
-        v.play().catch(() => { v.muted = true; $("unmute").hidden = false; v.play().catch(() => {}); });
+        if (ev.track.kind === "video") {
+          videoStream.addTrack(ev.track);
+          if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0.008;
+          if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 8;
+          v.play().catch(() => {});
+        } else if (ev.track.kind === "audio") {
+          audioStream.addTrack(ev.track);
+          if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0.01;
+          a.muted = muted;
+          a.play().catch(() => { a.muted = true; $("unmute").hidden = false; });
+        }
       };
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -362,9 +374,10 @@
     async stop() {
       stopped = true;
       releaseHeld();
+      try { dcFast && dcFast.close(); } catch {}
       try { dc && dc.close(); } catch {}
       try { pc && pc.close(); } catch {}
-      dc = null; pc = null; v.srcObject = null;
+      dcFast = null; dc = null; pc = null; v.srcObject = null; a.srcObject = null;
     },
   };
 
