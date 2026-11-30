@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.4.2"
+const version = "0.4.3"
 
 type Config struct {
 	BeamURL     string   `json:"beamUrl"`
@@ -57,7 +57,11 @@ const mwUser = "beam"
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: beam-agent install|run|turn|pair|version [flags]")
+		if runtime.GOOS == "windows" {
+			_ = runTray()
+			return
+		}
+		fmt.Println("usage: beam-agent install|run|tray|turn|pair|version [flags]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
@@ -78,6 +82,8 @@ func main() {
 		err = install(*dir, *beamURL, *code, *name, *kind, *port, *ps5Port)
 	case "run":
 		err = run(*dir)
+	case "tray":
+		err = runTray()
 	case "turn":
 		err = turn(*dir)
 	case "pair":
@@ -547,6 +553,9 @@ func run(dir string) error {
 	ps := newPluginSupervisor(dir, c)
 	ps.sync()
 	if c.Kind == "pc" {
+		if self, err := os.Executable(); err == nil {
+			go syncTrayBinary(self)
+		}
 		startLocalAPI(dir, c, ps)
 	}
 	go func() {

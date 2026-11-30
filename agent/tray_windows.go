@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -79,11 +81,55 @@ var app = &appState{
 	client:       &http.Client{Timeout: 1200 * time.Millisecond},
 }
 
-func main() {
+func syncTrayBinary(self string) {
+	pf := os.Getenv("ProgramFiles")
+	if pf == "" || self == "" {
+		return
+	}
+	dstDir := filepath.Join(pf, "Beam")
+	dst := filepath.Join(dstDir, "beam.exe")
+	if filepath.Clean(self) == filepath.Clean(dst) {
+		return
+	}
+	srcHash, err := fileSHA256(self)
+	if err != nil {
+		return
+	}
+	if dstHash, err := fileSHA256(dst); err == nil && dstHash == srcHash {
+		return
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return
+	}
+	// Write a fresh file (not rename from ProgramData) so it inherits Program Files Users:RX ACL.
+	old := dst + ".old"
+	_ = os.Remove(old)
+	if _, err := os.Stat(dst); err == nil {
+		_ = os.Rename(dst, old)
+	}
+	in, err := os.Open(self)
+	if err != nil {
+		return
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		_ = os.Rename(old, dst)
+		return
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(dst)
+		_ = os.Rename(old, dst)
+	}
+}
+
+func runTray() error {
 	// Single instance guard
 	hMut, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(utf16Ptr(`Local\BeamTraySingleInstance`))))
 	if hMut == 0 || err == syscall.Errno(183) { // ERROR_ALREADY_EXISTS
-		os.Exit(0)
+		return nil
 	}
 
 	// Per-Monitor V2 DPI awareness
@@ -118,7 +164,7 @@ func main() {
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
-		os.Exit(1)
+		return fmt.Errorf("CreateWindowExW failed")
 	}
 	app.hwnd = hwnd
 
@@ -158,6 +204,7 @@ func main() {
 			procDestroyIcon.Call(ic)
 		}
 	}
+	return nil
 }
 
 func addTrayIcon() {

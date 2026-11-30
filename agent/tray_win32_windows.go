@@ -8,14 +8,14 @@ import (
 )
 
 var (
-	modKernel32 = syscall.NewLazyDLL("kernel32.dll")
-	modUser32   = syscall.NewLazyDLL("user32.dll")
-	modGdi32    = syscall.NewLazyDLL("gdi32.dll")
-	modShell32  = syscall.NewLazyDLL("shell32.dll")
-	modDwmapi   = syscall.NewLazyDLL("dwmapi.dll")
+	trayKernel32 = syscall.NewLazyDLL("kernel32.dll")
+	modUser32    = syscall.NewLazyDLL("user32.dll")
+	modGdi32     = syscall.NewLazyDLL("gdi32.dll")
+	modShell32   = syscall.NewLazyDLL("shell32.dll")
+	modDwmapi    = syscall.NewLazyDLL("dwmapi.dll")
 
-	procGetModuleHandleW        = modKernel32.NewProc("GetModuleHandleW")
-	procCreateMutexW            = modKernel32.NewProc("CreateMutexW")
+	procGetModuleHandleW        = trayKernel32.NewProc("GetModuleHandleW")
+	procCreateMutexW            = trayKernel32.NewProc("CreateMutexW")
 	procSetProcessDpiAwareCtx   = modUser32.NewProc("SetProcessDpiAwarenessContext")
 	procGetDpiForWindow         = modUser32.NewProc("GetDpiForWindow")
 	procRegisterClassExW        = modUser32.NewProc("RegisterClassExW")

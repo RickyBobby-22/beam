@@ -180,14 +180,15 @@ Register-ScheduledTask -TaskPath '\Beam\' -TaskName 'Beam Agent' -Action $action
 Start-ScheduledTask -TaskPath '\Beam\' -TaskName 'Beam Agent'
 Ok "The Beam agent runs in the background and starts with Windows."
 
-# System tray app (interactive user session, talks to local agent over loopback).
+# System tray app (same unified binary in Program Files, runs in interactive user session).
 $trayDir = Join-Path $env:ProgramFiles 'Beam'
 New-Item -ItemType Directory -Force $trayDir | Out-Null
-$trayExe = Join-Path $trayDir 'beam-tray.exe'
-Get-Process beam-tray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-& $curl -fsSL --retry 2 -o $trayExe "$BeamUrl/agent/files/beam-tray.exe?code=$EnrollCode"
-if ($LASTEXITCODE -eq 0 -and (Test-Path $trayExe)) {
-    $tAction = New-ScheduledTaskAction -Execute $trayExe -WorkingDirectory $trayDir
+$trayExe = Join-Path $trayDir 'beam.exe'
+Get-Process beam, beam-tray -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$trayDir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+Copy-Item -Force $agent $trayExe
+& icacls.exe $trayExe /reset | Out-Null
+if (Test-Path $trayExe) {
+    $tAction = New-ScheduledTaskAction -Execute $trayExe -Argument 'tray' -WorkingDirectory $trayDir
     $tTrigger = New-ScheduledTaskTrigger -AtLogOn
     $tSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
     $tPrincipal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
