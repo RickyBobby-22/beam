@@ -505,7 +505,7 @@
             case "app": s.appName = d.appName || s.appName; s.step = Math.max(s.step, 2); break;
             case "connected": s.step = Math.max(s.step, 2); break;
             case "video": goLive(s); break;
-            case "top-edge": if (current === s.sid) { showBar(); hideBar(2500); } break;
+            case "top-edge": if (current === s.sid) { showBar(); hideBar(900); } break;
             case "monitors":
                 if (Array.isArray(d.monitors)) {
                     s.monitors = d.monitors;
@@ -838,13 +838,23 @@
     const isFs = () => $("session").classList.contains("fs");
     const showBar = () => { if (!isFs()) return; clearTimeout(hideT); $("sbar").classList.add("show"); $("edge-hint").style.opacity = 0; };
     const menuOpen = () => { const s = cur(), b = s && bridge(s); return $("keys-menu").classList.contains("open") || $("mon-menu").classList.contains("open") || $("qual-menu").classList.contains("open") || $("quick-menu").classList.contains("open") || (b && b.clipboardOpen()); };
-    const hideBar = (ms = 1200) => { if (!isFs()) return; clearTimeout(hideT); hideT = setTimeout(() => { if (!isFs()) return; if (menuOpen() || $("sbar").matches(":hover")) return hideBar(1200); $("sbar").classList.remove("show"); $("edge-hint").style.opacity = 1; }, ms); };
-    function flashBar() { if (!isFs()) return; showBar(); hideBar(2500); }
+    const hideBar = (ms = 350) => {
+        if (!isFs()) return;
+        clearTimeout(hideT);
+        hideT = setTimeout(() => {
+            if (!isFs()) return;
+            if (menuOpen() || $("sbar").matches(":hover") || $("edge").matches(":hover")) return hideBar(350);
+            $("sbar").classList.remove("show");
+            $("edge-hint").style.opacity = 1;
+        }, ms);
+    };
+    function flashBar() { if (!isFs()) return; showBar(); hideBar(1800); }
     $("edge").addEventListener("mouseenter", showBar);
+    $("edge").addEventListener("mouseleave", () => hideBar(350));
     $("edge-hint").addEventListener("mouseenter", showBar);
-    $("edge-hint").addEventListener("click", () => { showBar(); hideBar(4500); });
+    $("edge-hint").addEventListener("click", () => { showBar(); hideBar(2500); });
     $("sbar").addEventListener("mouseenter", showBar);
-    $("sbar").addEventListener("mouseleave", () => hideBar());
+    $("sbar").addEventListener("mouseleave", () => hideBar(350));
     $("sbar").addEventListener("focusin", showBar);
 
     // ---------------- add a device (enroll) ----------------

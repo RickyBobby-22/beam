@@ -118,9 +118,9 @@
   }
   let lastTopEdge = 0;
   v.addEventListener("pointermove", e => {
-    if (!document.pointerLockElement && e.clientY <= 8) {
+    if (!document.pointerLockElement && e.clientY <= 12) {
       const now = performance.now();
-      if (now - lastTopEdge > 400) { lastTopEdge = now; post("top-edge"); }
+      if (now - lastTopEdge > 250) { lastTopEdge = now; post("top-edge"); }
     }
     const b = new ArrayBuffer(5), dv = new DataView(b);
     if (document.pointerLockElement === v) {
