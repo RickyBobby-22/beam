@@ -198,6 +198,7 @@
     $("st-state").textContent = "Connecting…";
     post("app-ready");
     post("app", { appName: "Beam Engine" });
+    post("log", { line: "Fetching ICE/TURN servers…" });
     try {
       const iceServers = await fetchIceServers();
       pc = new RTCPeerConnection({ iceServers });
@@ -212,6 +213,7 @@
       dcFast = pc.createDataChannel("input-fast", { ordered: false, maxRetransmits: 0 });
       dcFast.binaryType = "arraybuffer";
       dc.onopen = () => {
+        post("log", { line: "Control channel open — waiting for first video frame…" });
         const reqFps = Math.max(15, Math.min(144, parseInt(qs.get("fps") || "60", 10) || 60));
         const reqKbps = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
         const vs = (qs.get("videoSize") || "native").toLowerCase();
@@ -228,9 +230,13 @@
         dv.setUint16(7, maxW, true); dv.setUint16(9, maxH, true);
         dc.send(b);
       };
+      pc.oniceconnectionstatechange = () => {
+        if (!liveSent && pc) post("log", { line: `WebRTC ICE: ${pc.iceConnectionState}…` });
+      };
       pc.onconnectionstatechange = () => {
         const st = pc ? pc.connectionState : "closed";
         $("st-state").textContent = st;
+        if (!liveSent) post("log", { line: `WebRTC state: ${st}…` });
         if (st === "connected") { post("connected"); refreshMonitors(); }
         else if ((st === "failed" || st === "disconnected" || st === "closed") && !stopped) {
           releaseHeld();
@@ -271,6 +277,7 @@
           videoStream.addTrack(ev.track);
           if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0.012;
           if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 12;
+          ev.track.onunmute = () => { v.play().catch(() => {}); markLive(); };
           v.play().catch(() => {});
         } else if (ev.track.kind === "audio") {
           audioStream.addTrack(ev.track);
@@ -279,6 +286,7 @@
           a.play().catch(() => { a.muted = true; $("unmute").hidden = false; });
         }
       };
+      post("log", { line: "Gathering network candidates…" });
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await new Promise(resolve => {
@@ -286,6 +294,7 @@
         pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") resolve(); });
         setTimeout(resolve, 2500);
       });
+      post("log", { line: "Sending WebRTC offer to host…" });
       const res = await fetch(`${apiBase}/offer`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/sdp" }, body: pc.localDescription.sdp });
       if (!res.ok) {
         const msg = `Beam Engine returned HTTP ${res.status}`;
@@ -293,6 +302,7 @@
         post("log", { line: msg, level: "fatal" });
         return;
       }
+      post("log", { line: "Establishing peer-to-peer video link…" });
       await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
       post("connected");
     } catch (e) {
@@ -351,6 +361,22 @@
       const b = new ArrayBuffer(9), dv = new DataView(b);
       dv.setUint8(0, 6); dv.setBigUint64(1, BigInt(Math.round(performance.now() * 1000)), true);
       dc.send(b);
+    }
+    if (pc && !liveSent) {
+      if (v.videoWidth > 0) {
+        liveSent = true; post("video"); v.focus();
+      } else {
+        try {
+          const rep = await pc.getStats();
+          rep.forEach(s => {
+            if (s.type === "inbound-rtp" && s.kind === "video") {
+              const kb = Math.round((s.bytesReceived || 0) / 1024);
+              const dec = s.framesDecoded || 0;
+              if (kb > 0) post("log", { line: `Receiving video (${kb} KB, ${dec} frames decoded)…` });
+            }
+          });
+        } catch {}
+      }
     }
     if (!embedded && pc) {
       const st = await collectStats();
