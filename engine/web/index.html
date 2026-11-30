@@ -58,7 +58,33 @@
   let pc = null, dc = null, dcFast = null, muted = false, stopped = false, liveSent = false;
   let lastRttMs = null, lastBytes = null, lastStatsAt = 0, lastDecTime = null, lastDecFrames = null;
   let cachedMonitors = [], activeMonitor = 0;
+  let curFps = Math.max(15, Math.min(144, parseInt(qs.get("fps") || "60", 10) || 60));
+  let curBitrate = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
+  let curVideoSize = (qs.get("videoSize") || "native").toLowerCase();
+  let curFit = "contain";
   const apiBase = location.pathname.includes("/d/") ? location.pathname.replace(/\/engine\/?(index\.html)?$/, "/api/engine") : "/api";
+
+  function sendStreamConfig(opts = {}) {
+    if (opts.fps != null) curFps = Math.max(15, Math.min(144, parseInt(opts.fps, 10) || curFps));
+    if (opts.bitrate != null) curBitrate = Math.max(1000, Math.min(60000, parseInt(opts.bitrate, 10) || curBitrate));
+    if (opts.videoSize != null) curVideoSize = String(opts.videoSize).toLowerCase();
+    if (opts.fit === "contain" || opts.fit === "cover") {
+      curFit = opts.fit;
+      v.style.objectFit = curFit;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    let maxW = Math.round(window.innerWidth * dpr), maxH = Math.round(window.innerHeight * dpr);
+    if (curVideoSize === "720p") { maxW = 1280; maxH = 720; }
+    else if (curVideoSize === "1080p") { maxW = 1920; maxH = 1080; }
+    else if (curVideoSize === "1440p") { maxW = 2560; maxH = 1440; }
+    else if (curVideoSize === "4k") { maxW = 3840; maxH = 2160; }
+    maxW = Math.max(640, Math.min(3840, maxW));
+    maxH = Math.max(360, Math.min(2160, maxH));
+    const b = new ArrayBuffer(11), dv = new DataView(b);
+    dv.setUint8(0, 10); dv.setUint16(1, curFps, true); dv.setUint32(3, curBitrate, true);
+    dv.setUint16(7, maxW, true); dv.setUint16(9, maxH, true);
+    sendBin(b);
+  }
 
   function sendBin(buf) { if (dc && dc.readyState === "open") dc.send(buf); }
   function sendFast(buf) { if (dcFast && dcFast.readyState === "open") dcFast.send(buf); else sendBin(buf); }
@@ -214,21 +240,7 @@
       dcFast.binaryType = "arraybuffer";
       dc.onopen = () => {
         post("log", { line: "Control channel open — waiting for first video frame…" });
-        const reqFps = Math.max(15, Math.min(144, parseInt(qs.get("fps") || "60", 10) || 60));
-        const reqKbps = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
-        const vs = (qs.get("videoSize") || "native").toLowerCase();
-        const dpr = window.devicePixelRatio || 1;
-        let maxW = Math.round(window.innerWidth * dpr), maxH = Math.round(window.innerHeight * dpr);
-        if (vs === "720p") { maxW = 1280; maxH = 720; }
-        else if (vs === "1080p") { maxW = 1920; maxH = 1080; }
-        else if (vs === "1440p") { maxW = 2560; maxH = 1440; }
-        else if (vs === "4k") { maxW = 3840; maxH = 2160; }
-        maxW = Math.max(640, Math.min(3840, maxW));
-        maxH = Math.max(360, Math.min(2160, maxH));
-        const b = new ArrayBuffer(11), dv = new DataView(b);
-        dv.setUint8(0, 10); dv.setUint16(1, reqFps, true); dv.setUint32(3, reqKbps, true);
-        dv.setUint16(7, maxW, true); dv.setUint16(9, maxH, true);
-        dc.send(b);
+        sendStreamConfig();
       };
       pc.oniceconnectionstatechange = () => {
         if (!liveSent && pc) post("log", { line: `WebRTC ICE: ${pc.iceConnectionState}…` });
@@ -404,6 +416,8 @@
     lockMouse,
     sendClipboard,
     switchMonitor,
+    setStreamConfig: sendStreamConfig,
+    getStreamConfig: () => ({ videoSize: curVideoSize, fps: String(curFps), bitrate: String(curBitrate), fit: curFit }),
     monitors: () => ({ monitors: cachedMonitors, active: activeMonitor }),
     hasClipboard: () => false,
     toggleClipboard: () => false,

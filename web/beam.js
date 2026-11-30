@@ -553,6 +553,7 @@
         if (s.kind === "shell") setStats(false);
         renderKeysMenu(s);
         renderMonMenu(s);
+        renderQualMenu(s);
         closeMenus(); paintConnecting(s); render(true); paintClip();
         if (!$("statov").hidden) paintStats();
         if (s.phase === "live") { flashBar(); focusFrame(s); }
@@ -671,8 +672,39 @@
             return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-switch-mon="${idx}">${on ? "● " : ""}Display ${idx + 1}<kbd>${Number(m.width) || 0}×${Number(m.height) || 0}</kbd></button>`;
         }).join("");
     }
+    function renderQualMenu(s) {
+        const wrap = $("sb-qual-wrap");
+        if (!s || s.kind !== "engine") { wrap.hidden = true; return; }
+        wrap.hidden = false;
+        const p = prefs(s.hostId);
+        const curCfg = bridge(s)?.getStreamConfig?.() || { videoSize: p.res || "native", fps: String(p.fps || "60"), bitrate: String(p.bitrate || "20000"), fit: "contain" };
+        const resOpts = [["native", "This screen"], ["720p", "720p"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]];
+        const fpsOpts = [["30", "30 fps"], ["60", "60 fps"], ["120", "120 fps"]];
+        const brOpts = [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]];
+        const fitOpts = [["contain", "Fit screen"], ["cover", "Fill screen"]];
+        const mk = (k, opts, curVal) => opts.map(([v, lbl]) => {
+            const on = String(curVal) === v;
+            return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-qual-k="${k}" data-qual-v="${v}">${on ? "● " : ""}${lbl}</button>`;
+        }).join("");
+        $("qual-menu").innerHTML =
+            `<div class="mhd">Resolution</div>` + mk("res", resOpts, curCfg.videoSize) +
+            `<div class="msep"></div><div class="mhd">Frame rate</div>` + mk("fps", fpsOpts, curCfg.fps) +
+            `<div class="msep"></div><div class="mhd">Bitrate</div>` + mk("bitrate", brOpts, curCfg.bitrate) +
+            `<div class="msep"></div><div class="mhd">Scaling</div>` + mk("fit", fitOpts, curCfg.fit);
+    }
     renderKeysMenu(null);
     const cur = () => sessions.find(x => x.sid === current);
+    $("qual-menu").addEventListener("click", e => {
+        const s = cur(), b = s && bridge(s); const t = e.target.closest("[data-qual-k]"); if (!t || !s) return;
+        const k = t.dataset.qualK, v = t.dataset.qualV;
+        if (k === "res") { setPref(s.hostId, "res", v); b?.setStreamConfig?.({ videoSize: v }); }
+        else if (k === "fps") { setPref(s.hostId, "fps", v); b?.setStreamConfig?.({ fps: v }); }
+        else if (k === "bitrate") { setPref(s.hostId, "bitrate", v); b?.setStreamConfig?.({ bitrate: v }); }
+        else if (k === "fit") { b?.setStreamConfig?.({ fit: v }); }
+        renderQualMenu(s);
+        closeMenus();
+        focusFrame(s);
+    });
     $("mon-menu").addEventListener("click", e => {
         const s = cur(), b = s && bridge(s); const t = e.target.closest("[data-switch-mon]"); if (!t) return;
         closeMenus();
@@ -696,6 +728,7 @@
     function closeMenus() {
         $("keys-menu").classList.remove("open"); $("sb-keys").setAttribute("aria-expanded", "false");
         $("mon-menu").classList.remove("open"); $("sb-mon").setAttribute("aria-expanded", "false");
+        $("qual-menu").classList.remove("open"); $("sb-qual").setAttribute("aria-expanded", "false");
         $("quick-menu").classList.remove("open"); $("sb-add").setAttribute("aria-expanded", "false");
         const mm = $("more-menu"), mb = $("more-btn");
         if (mm) mm.classList.remove("open");
@@ -708,6 +741,11 @@
         const o = !$("mon-menu").classList.contains("open");
         closeMenus();
         if (o) { renderMonMenu(cur()); $("mon-menu").classList.add("open"); $("sb-mon").setAttribute("aria-expanded", "true"); }
+    };
+    $("sb-qual").onclick = () => {
+        const o = !$("qual-menu").classList.contains("open");
+        closeMenus();
+        if (o) { renderQualMenu(cur()); $("qual-menu").classList.add("open"); $("sb-qual").setAttribute("aria-expanded", "true"); }
     };
     $("sb-add").onclick = () => {
         const o = !$("quick-menu").classList.contains("open");
@@ -773,7 +811,7 @@
     let hideT = null;
     const isFs = () => $("session").classList.contains("fs");
     const showBar = () => { if (!isFs()) return; clearTimeout(hideT); $("sbar").classList.add("show"); $("edge-hint").style.opacity = 0; };
-    const menuOpen = () => { const s = cur(), b = s && bridge(s); return $("keys-menu").classList.contains("open") || $("mon-menu").classList.contains("open") || $("quick-menu").classList.contains("open") || (b && b.clipboardOpen()); };
+    const menuOpen = () => { const s = cur(), b = s && bridge(s); return $("keys-menu").classList.contains("open") || $("mon-menu").classList.contains("open") || $("qual-menu").classList.contains("open") || $("quick-menu").classList.contains("open") || (b && b.clipboardOpen()); };
     const hideBar = (ms = 500) => { if (!isFs()) return; clearTimeout(hideT); hideT = setTimeout(() => { if (!isFs()) return; if (menuOpen() || $("sbar").matches(":hover")) return hideBar(); $("sbar").classList.remove("show"); $("edge-hint").style.opacity = 1; }, ms); };
     function flashBar() { if (!isFs()) return; showBar(); hideBar(2500); }
     $("edge").addEventListener("mouseenter", showBar);
