@@ -520,7 +520,11 @@
                 break;
             case "ended":
                 if (!d.graceful) { s.phase = "error"; s.error = d.message || "The stream closed unexpectedly."; }
-                else if (s.kind === "ps5" || s.kind === "shell" || s.kind === "engine") { endSession(s, "ended"); return; }
+                else if (s.kind === "ps5" || s.kind === "shell" || s.kind === "engine") {
+                    if (d.message) toast(d.message);
+                    endSession(s, "ended");
+                    return;
+                }
                 break;
         }
         paintConnecting(s); renderTabs();

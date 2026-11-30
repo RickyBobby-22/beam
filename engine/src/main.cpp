@@ -33,9 +33,18 @@ struct EngineStats {
     std::atomic<bool> streaming{false};
     std::mutex metaMu;
     std::string encoderName = "init";
+    std::string lastError;
     std::vector<beam::MonitorInfo> monitors;
     int activeMonitor = 0;
 };
+
+static void wakeDisplay() {
+    SetThreadExecutionState(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = MOUSEEVENTF_MOVE;
+    SendInput(1, &in, sizeof(INPUT));
+}
 
 struct ActiveSession {
     std::shared_ptr<rtc::PeerConnection> pc;
@@ -203,6 +212,7 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             tr->setMediaHandler(packetizer);
 
             tr->onOpen([sess, pt]() {
+                wakeDisplay();
                 sess->forceIdr.store(true, std::memory_order_release);
                 sess->open.store(true, std::memory_order_release);
                 g_stats.streaming.store(true, std::memory_order_release);
@@ -211,7 +221,10 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             });
             tr->onClosed([sess]() {
                 sess->open.store(false, std::memory_order_release);
-                g_stats.streaming.store(false, std::memory_order_release);
+                std::lock_guard<std::mutex> lk(g_sessMu);
+                if (g_sess == sess) {
+                    g_stats.streaming.store(false, std::memory_order_release);
+                }
                 std::printf("[beam-engine] video track closed\n");
                 std::fflush(stdout);
             });
@@ -328,6 +341,14 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
         if (g_sess && g_sess->pc) {
             g_sess->open.store(false);
             g_sess->audioOpen.store(false);
+            {
+                std::lock_guard<std::mutex> dlk(g_sess->dcMu);
+                if (g_sess->dc && g_sess->dc->isOpen()) {
+                    rtc::binary handoff(1);
+                    handoff[0] = static_cast<std::byte>(11);
+                    try { g_sess->dc->send(handoff); } catch (...) {}
+                }
+            }
             g_sess->pc->close();
             beam::releaseAllModifiers();
         }
@@ -454,6 +475,11 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
 
         beam::CapturedFrame cf{};
         if (!cap.acquire(16, cf, err)) {
+            {
+                std::lock_guard<std::mutex> lk(g_stats.metaMu);
+                g_stats.lastError = err;
+            }
+            wakeDisplay();
             std::this_thread::sleep_for(std::chrono::milliseconds(150));
             continue;
         }
@@ -472,7 +498,13 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
 
         beam::EncodedFrame ef{};
         if (!enc->encode(cf.captureUs, wantIdr, ef, err)) {
+            std::lock_guard<std::mutex> lk(g_stats.metaMu);
+            g_stats.lastError = err;
             continue;
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_stats.metaMu);
+            if (!g_stats.lastError.empty()) g_stats.lastError.clear();
         }
         lastEncodeWallUs = beam::nowUs();
 
@@ -625,12 +657,13 @@ int main(int argc, char** argv) {
                     if (html.empty()) sendHttp(cli, 404, "Not Found", "text/plain", "web/index.html not found");
                     else sendHttp(cli, 200, "OK", "text/html; charset=utf-8", html);
                 } else if (method == "GET" && path == "/api/stats") {
-                    std::string encName;
+                    std::string encName, lastErr;
                     std::vector<beam::MonitorInfo> mons;
                     int activeMon = 0;
                     {
                         std::lock_guard<std::mutex> lk(g_stats.metaMu);
                         encName = g_stats.encoderName;
+                        lastErr = g_stats.lastError;
                         mons = g_stats.monitors;
                         activeMon = g_stats.activeMonitor;
                     }
@@ -638,6 +671,7 @@ int main(int argc, char** argv) {
                     ss << "{\"width\":" << g_stats.width.load()
                        << ",\"height\":" << g_stats.height.load()
                        << ",\"encoder\":\"" << encName << "\""
+                       << ",\"lastError\":\"" << lastErr << "\""
                        << ",\"encodeUs\":" << g_stats.lastEncodeUs.load()
                        << ",\"frameBytes\":" << g_stats.lastFrameBytes.load()
                        << ",\"framesSent\":" << g_stats.framesSent.load()

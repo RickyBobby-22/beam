@@ -234,7 +234,8 @@
         if (st === "connected") { post("connected"); refreshMonitors(); }
         else if ((st === "failed" || st === "disconnected" || st === "closed") && !stopped) {
           releaseHeld();
-          if (st === "failed") post("ended", { graceful: false, message: "WebRTC connection failed." });
+          if (st === "failed") { stopped = true; post("ended", { graceful: false, message: "WebRTC connection failed." }); }
+          else if (st === "closed") { stopped = true; post("ended", { graceful: true, message: "Stream disconnected." }); }
         }
       };
       dc.onmessage = ev => {
@@ -249,15 +250,22 @@
         } else if (t === 8 && ev.data.byteLength > 1) {
           const txt = new TextDecoder().decode(new Uint8Array(ev.data, 1));
           navigator.clipboard?.writeText?.(txt).catch(() => {});
+        } else if (t === 11) {
+          stopped = true;
+          releaseHeld();
+          post("ended", { graceful: true, message: "Stream moved to another device." });
         }
       };
       const videoStream = new MediaStream();
       const audioStream = new MediaStream();
       v.srcObject = videoStream;
       a.srcObject = audioStream;
-      v.onplaying = () => {
-        if (!liveSent) { liveSent = true; post("video"); v.focus(); }
+      const markLive = () => {
+        if (!liveSent && v.videoWidth > 0) { liveSent = true; post("video"); v.focus(); }
       };
+      v.onplaying = () => { if (!liveSent) { liveSent = true; post("video"); v.focus(); } };
+      v.onloadeddata = markLive;
+      v.onresize = markLive;
       pc.ontrack = ev => {
         if (ev.track.kind === "video") {
           videoStream.addTrack(ev.track);
