@@ -382,6 +382,7 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
 
     const int64_t tStartUs = beam::nowUs();
     int64_t lastEncodeWallUs = 0;
+    int64_t nextFrameUs = 0;
     uint64_t frameCount = 0;
     DWORD lastClipSeq = GetClipboardSequenceNumber();
 
@@ -418,13 +419,18 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
             continue;
         }
 
-        // Pace capture to target FPS so 144Hz+ monitors don't overrun the CBR bitrate budget.
+        // Fixed-cadence FPS pacing so 144Hz+ monitors don't overrun CBR without drifting below target FPS.
         const int64_t frameIntervalUs = 1000000LL / static_cast<int64_t>(curFps);
-        const int64_t sinceLastUs = beam::nowUs() - lastEncodeWallUs;
-        if (!sess->forceIdr.load(std::memory_order_acquire) && sinceLastUs < frameIntervalUs - 1000) {
-            int64_t waitMs = (frameIntervalUs - sinceLastUs - 500) / 1000;
-            std::this_thread::sleep_for(std::chrono::milliseconds(waitMs > 0 ? waitMs : 1));
+        const int64_t nowBefore = beam::nowUs();
+        if (!sess->forceIdr.load(std::memory_order_acquire) && nextFrameUs > nowBefore + 500) {
+            int64_t waitMs = (nextFrameUs - nowBefore) / 1000;
+            if (waitMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
             continue;
+        }
+        if (nextFrameUs == 0 || nowBefore - nextFrameUs > frameIntervalUs * 2) {
+            nextFrameUs = nowBefore + frameIntervalUs;
+        } else {
+            nextFrameUs += frameIntervalUs;
         }
 
         // Push host clipboard changes to browser over DataChannel (type 8)
