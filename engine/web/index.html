@@ -202,6 +202,13 @@
       pc.addTransceiver("audio", { direction: "recvonly" });
       dc = pc.createDataChannel("input", { ordered: true });
       dc.binaryType = "arraybuffer";
+      dc.onopen = () => {
+        const reqFps = Math.max(15, Math.min(144, parseInt(qs.get("fps") || "60", 10) || 60));
+        const reqKbps = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
+        const b = new ArrayBuffer(7), dv = new DataView(b);
+        dv.setUint8(0, 10); dv.setUint16(1, reqFps, true); dv.setUint32(3, reqKbps, true);
+        dc.send(b);
+      };
       pc.onconnectionstatechange = () => {
         const st = pc ? pc.connectionState : "closed";
         $("st-state").textContent = st;
@@ -232,8 +239,8 @@
       };
       pc.ontrack = ev => {
         mediaStream.addTrack(ev.track);
-        if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0;
-        if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+        // Let Chrome's adaptive jitter buffer absorb Wi-Fi/TURN jitter without dropping frames.
+        if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0.016;
         v.muted = muted;
         v.play().catch(() => { v.muted = true; $("unmute").hidden = false; v.play().catch(() => {}); });
       };

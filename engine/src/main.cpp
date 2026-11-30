@@ -56,6 +56,9 @@ std::shared_ptr<ActiveSession> g_sess;
 EngineStats g_stats;
 std::atomic<bool> g_running{true};
 std::atomic<int> g_wantMonitor{-1};
+std::atomic<uint32_t> g_wantFps{0};
+std::atomic<uint32_t> g_wantBitrateKbps{0};
+std::atomic<bool> g_reconfigEncoder{false};
 std::atomic<DWORD> g_ignoreClipSeq{0};
 std::string g_agentExe;
 std::string g_agentDir;
@@ -188,10 +191,12 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             auto packetizer = std::make_shared<rtc::H264RtpPacketizer>(
                 rtc::H264RtpPacketizer::Separator::StartSequence, sess->rtpCfg);
             auto srReporter = std::make_shared<rtc::RtcpSrReporter>(sess->rtpCfg);
+            auto nackResponder = std::make_shared<rtc::RtcpNackResponder>(1024);
             auto pliHandler = std::make_shared<rtc::PliHandler>([sess]() {
                 sess->forceIdr.store(true, std::memory_order_release);
             });
             packetizer->addToChain(srReporter);
+            packetizer->addToChain(nackResponder);
             packetizer->addToChain(pliHandler);
             tr->setMediaHandler(packetizer);
 
@@ -269,6 +274,16 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
                     g_wantMonitor.store(static_cast<int>(p[1]), std::memory_order_release);
                     return;
                 }
+                if (n == 7 && p[0] == 10) {
+                    uint16_t reqFps = 0;
+                    uint32_t reqKbps = 0;
+                    std::memcpy(&reqFps, p + 1, 2);
+                    std::memcpy(&reqKbps, p + 3, 4);
+                    if (reqFps >= 15 && reqFps <= 144) g_wantFps.store(reqFps, std::memory_order_release);
+                    if (reqKbps >= 1000 && reqKbps <= 60000) g_wantBitrateKbps.store(reqKbps, std::memory_order_release);
+                    g_reconfigEncoder.store(true, std::memory_order_release);
+                    return;
+                }
                 beam::handleInputPacket(p, n);
             }
         });
@@ -314,15 +329,13 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
     beam::DxgiCapture cap;
     std::unique_ptr<beam::IVideoEncoder> enc;
     std::string err;
+    uint32_t curFps = fps > 0 ? fps : 60;
+    uint32_t curBitrateBps = (bitrateMbps > 0 ? bitrateMbps : 20) * 1000000U;
 
-    auto initAll = [&](int monIdx) -> bool {
+    auto initEncoder = [&]() -> bool {
         enc.reset();
-        if (!cap.init(monIdx, err)) {
-            std::fprintf(stderr, "[beam-engine] DXGI init failed: %s\n", err.c_str());
-            return false;
-        }
         enc = beam::createVideoEncoder(cap.device(), cap.sharedTexture(),
-                                       cap.width(), cap.height(), fps, bitrateMbps * 1000000U, err);
+                                       cap.width(), cap.height(), curFps, curBitrateBps, err);
         if (!enc) {
             std::fprintf(stderr, "[beam-engine] Encoder init failed: %s\n", err.c_str());
             return false;
@@ -335,10 +348,19 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
             g_stats.monitors = cap.listMonitors();
             g_stats.activeMonitor = cap.monitorIndex();
         }
-        std::printf("[beam-engine] Capture + %s ready: monitor %d (%ux%u @ %u fps, %u Mbps)\n",
-                    enc->name(), cap.monitorIndex(), cap.width(), cap.height(), fps, bitrateMbps);
+        std::printf("[beam-engine] Capture + %s ready: monitor %d (%ux%u @ %u fps, %.1f Mbps)\n",
+                    enc->name(), cap.monitorIndex(), cap.width(), cap.height(), curFps, curBitrateBps / 1e6);
         std::fflush(stdout);
         return true;
+    };
+
+    auto initAll = [&](int monIdx) -> bool {
+        enc.reset();
+        if (!cap.init(monIdx, err)) {
+            std::fprintf(stderr, "[beam-engine] DXGI init failed: %s\n", err.c_str());
+            return false;
+        }
+        return initEncoder();
     };
 
     while (g_running.load() && !initAll(initialMonitor)) {
@@ -355,6 +377,20 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
         if (wantMon >= 0 && wantMon != cap.monitorIndex()) {
             initAll(wantMon);
         }
+        if (g_reconfigEncoder.exchange(false, std::memory_order_acq_rel)) {
+            uint32_t wf = g_wantFps.load(std::memory_order_acquire);
+            uint32_t wb = g_wantBitrateKbps.load(std::memory_order_acquire);
+            uint32_t nextFps = (wf >= 15 && wf <= 144) ? wf : curFps;
+            uint32_t nextBps = (wb >= 1000 && wb <= 60000) ? (wb * 1000U) : curBitrateBps;
+            if (nextFps != curFps || nextBps != curBitrateBps) {
+                curFps = nextFps;
+                curBitrateBps = nextBps;
+                if (initEncoder()) {
+                    std::lock_guard<std::mutex> lk(g_sessMu);
+                    if (g_sess) g_sess->forceIdr.store(true, std::memory_order_release);
+                }
+            }
+        }
 
         std::shared_ptr<ActiveSession> sess;
         {
@@ -363,6 +399,15 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
         }
         if (!sess || !sess->open.load(std::memory_order_acquire)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            continue;
+        }
+
+        // Pace capture to target FPS so 144Hz+ monitors don't overrun the CBR bitrate budget.
+        const int64_t frameIntervalUs = 1000000LL / static_cast<int64_t>(curFps);
+        const int64_t sinceLastUs = beam::nowUs() - lastEncodeWallUs;
+        if (!sess->forceIdr.load(std::memory_order_acquire) && sinceLastUs < frameIntervalUs - 1000) {
+            int64_t waitMs = (frameIntervalUs - sinceLastUs - 500) / 1000;
+            std::this_thread::sleep_for(std::chrono::milliseconds(waitMs > 0 ? waitMs : 1));
             continue;
         }
 
@@ -391,18 +436,7 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
             continue;
         }
         if (cf.reinitialized) {
-            // Destroy old encoder BEFORE creating new one so NVENC unregisters cleanly.
-            enc.reset();
-            enc = beam::createVideoEncoder(cap.device(), cap.sharedTexture(),
-                                           cap.width(), cap.height(), fps, bitrateMbps * 1000000U, err);
-            if (!enc) continue;
-            g_stats.width.store(cap.width());
-            g_stats.height.store(cap.height());
-            {
-                std::lock_guard<std::mutex> lk(g_stats.metaMu);
-                g_stats.encoderName = enc->name();
-                g_stats.monitors = cap.listMonitors();
-            }
+            if (!initEncoder()) continue;
             sess->forceIdr.store(true, std::memory_order_release);
             continue;
         }
