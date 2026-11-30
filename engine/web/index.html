@@ -152,7 +152,11 @@
     } catch (e) { console.warn("clipboard read failed:", e); }
   }
   $("btn-clip").onclick = sendClipboard;
-  const switchMonitor = idx => { activeMonitor = Number(idx) || 0; sendBin(new Uint8Array([9, activeMonitor]).buffer); };
+  const switchMonitor = idx => {
+    activeMonitor = Number(idx) || 0;
+    sendBin(new Uint8Array([9, activeMonitor]).buffer);
+    post("monitors", { monitors: cachedMonitors, active: activeMonitor });
+  };
   $("sel-mon").onchange = () => switchMonitor($("sel-mon").value);
 
   async function refreshMonitors() {
@@ -162,6 +166,7 @@
       if (Array.isArray(st.monitors)) {
         cachedMonitors = st.monitors;
         activeMonitor = Number(st.monitor) || 0;
+        post("monitors", { monitors: cachedMonitors, active: activeMonitor });
       }
       if (cachedMonitors.length > 1) {
         const sel = $("sel-mon"); sel.style.display = "inline-block";

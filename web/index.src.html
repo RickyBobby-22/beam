@@ -176,6 +176,10 @@
     </div>
     <div class="sbar-right">
       <button class="sb" type="button" id="sb-full"><svg class="ph"><use href="#ph-arrows-out"/></svg><span class="lbl">Fullscreen</span></button>
+      <span style="position:relative;display:inline-flex" id="sb-mon-wrap" hidden>
+        <button class="sb" type="button" id="sb-mon" aria-haspopup="menu" aria-expanded="false"><svg class="ph"><use href="#ph-monitor"/></svg><span class="lbl" id="sb-mon-lbl">Display 1</span><svg class="ph" style="width:12px;height:12px"><use href="#ph-caret-down"/></svg></button>
+        <div class="menu glass" id="mon-menu" role="menu"></div>
+      </span>
       <span style="position:relative;display:inline-flex">
         <button class="sb" type="button" id="sb-keys" aria-haspopup="menu" aria-expanded="false"><svg class="ph"><use href="#ph-keyboard"/></svg><span class="lbl">Keys</span><svg class="ph" style="width:12px;height:12px"><use href="#ph-caret-down"/></svg></button>
         <div class="menu glass" id="keys-menu" role="menu"></div>

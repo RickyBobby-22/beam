@@ -9,17 +9,29 @@ permissions:
   contents: write
 
 jobs:
-  build-agents:
-    name: Build beam-agent binaries
+  build-release:
+    name: Build & Publish Release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+      - name: Install MinGW-w64, CMake, and Ninja
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 cmake ninja-build
+      - name: Cache beam-engine win64 dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/beam-engine-deps
+          key: beam-engine-deps-win64-v1-${{ hashFiles('engine/fetch-deps.sh', 'engine/build-deps-win64.sh') }}
+      - name: Build beam-engine.exe
+        run: |
+          BEAM_ENGINE_DEPS=~/beam-engine-deps bash engine/build-deps-win64.sh
+          BEAM_ENGINE_DEPS=~/beam-engine-deps bash engine/build-win64.sh
       - name: Build release artifacts
         run: |
           mkdir -p release
+          cp engine/build-win64/beam-engine.exe release/beam-engine.exe
           cd agent
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../release/beam-agent.exe .
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../release/beam-agent-linux-amd64 .
@@ -27,7 +39,7 @@ jobs:
           cd ../installer
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o ../release/BeamSetup.exe .
           cd ../release
-          sha256sum beam-agent* BeamSetup.exe > SHA256SUMS.txt
+          sha256sum BeamSetup.exe beam-agent* beam-engine.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -38,4 +50,5 @@ jobs:
             release/beam-agent.exe
             release/beam-agent-linux-amd64
             release/beam-agent-linux-arm64
+            release/beam-engine.exe
             release/SHA256SUMS.txt

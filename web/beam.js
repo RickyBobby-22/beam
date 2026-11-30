@@ -505,6 +505,15 @@
             case "app": s.appName = d.appName || s.appName; s.step = Math.max(s.step, 2); break;
             case "connected": s.step = Math.max(s.step, 2); break;
             case "video": goLive(s); break;
+            case "monitors":
+                if (Array.isArray(d.monitors)) {
+                    s.monitors = d.monitors;
+                    s.activeMonitor = Number(d.active) || 0;
+                    const h = hosts.get(s.hostId);
+                    if (h && h.engine) { h.engine.monitors = d.monitors; h.engine.monitor = s.activeMonitor; }
+                    if (current === s.sid) renderMonMenu(s);
+                }
+                break;
             case "log":
                 if (d.line) { s.log.push(d.line); if (s.log.length > 200) s.log.shift(); }
                 if (d.level === "fatal" || d.level === "fatalDescription") { s.phase = "error"; s.error = (s.error ? s.error + "\n" : "") + d.line; }
@@ -539,6 +548,7 @@
         $("sb-stats").hidden = s.kind === "shell";
         if (s.kind === "shell") setStats(false);
         renderKeysMenu(s);
+        renderMonMenu(s);
         closeMenus(); paintConnecting(s); render(true); paintClip();
         if (!$("statov").hidden) paintStats();
         if (s.phase === "live") { flashBar(); focusFrame(s); }
@@ -628,16 +638,11 @@
             $("sb-keys").querySelector(".lbl").textContent = "Terminal";
             $("keys-menu").innerHTML = KEYS_SHELL.map(([lbl, kbd, act]) => `<button class="mi" type="button" role="menuitem" data-key-a="${act}">${lbl}${kbd ? `<kbd>${kbd}</kbd>` : ""}</button>`).join("");
         } else if (s && s.kind === "engine") {
-            const h = hosts.get(s.hostId);
-            const mons = h?.engine?.monitors || [];
-            const monHtml = mons.length > 1
-                ? `<div class="msep"></div>` + mons.map(m => `<button class="mi" type="button" role="menuitem" data-switch-mon="${Number(m.index) || 0}">Display ${(Number(m.index) || 0) + 1}<kbd>${Number(m.width) || 0}×${Number(m.height) || 0}</kbd></button>`).join("")
-                : "";
             $("sb-keys").querySelector(".lbl").textContent = "Keys";
             $("keys-menu").innerHTML = KEYS.slice(0, 5).map((k, i) => `<button class="mi" type="button" role="menuitem" data-key-i="${i}">${k[0]}<kbd>${k[1]}</kbd></button>`).join("") +
                 `<div class="msep"></div>
                  <button class="mi" type="button" role="menuitem" data-key-a="lockMouse">Pointer Lock</button>
-                 <button class="mi" type="button" role="menuitem" data-key-a="sendClipboard">Send clipboard to host</button>` + monHtml;
+                 <button class="mi" type="button" role="menuitem" data-key-a="sendClipboard">Send clipboard to host</button>`;
         } else {
             $("sb-keys").querySelector(".lbl").textContent = "Keys";
             $("keys-menu").innerHTML = KEYS.map((k, i) => `<button class="mi" type="button" role="menuitem" data-key-i="${i}">${k[0]}<kbd>${k[1]}</kbd></button>`).join("") +
@@ -646,19 +651,47 @@
                  <button class="mi" type="button" role="menuitem" data-key-a="screenKeyboard">On-screen keyboard</button>`;
         }
     }
+    function renderMonMenu(s) {
+        const wrap = $("sb-mon-wrap");
+        if (!s || s.kind !== "engine") { wrap.hidden = true; return; }
+        const h = hosts.get(s.hostId);
+        const bm = bridge(s)?.monitors?.();
+        const mons = (s.monitors && s.monitors.length) ? s.monitors : (bm?.monitors?.length ? bm.monitors : (h?.engine?.monitors || []));
+        if (mons.length <= 1) { wrap.hidden = true; return; }
+        const active = s.activeMonitor != null ? s.activeMonitor : (bm?.active != null ? bm.active : (Number(h?.engine?.monitor) || 0));
+        wrap.hidden = false;
+        $("sb-mon-lbl").textContent = `Display ${active + 1}`;
+        $("mon-menu").innerHTML = mons.map(m => {
+            const idx = Number(m.index) || 0;
+            const on = idx === active;
+            return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-switch-mon="${idx}">${on ? "● " : ""}Display ${idx + 1}<kbd>${Number(m.width) || 0}×${Number(m.height) || 0}</kbd></button>`;
+        }).join("");
+    }
     renderKeysMenu(null);
     const cur = () => sessions.find(x => x.sid === current);
+    $("mon-menu").addEventListener("click", e => {
+        const s = cur(), b = s && bridge(s); const t = e.target.closest("[data-switch-mon]"); if (!t) return;
+        closeMenus();
+        const idx = Number(t.dataset.switchMon) || 0;
+        if (b?.switchMonitor) {
+            b.switchMonitor(idx);
+            s.activeMonitor = idx;
+            renderMonMenu(s);
+            toast(`Switched to Display ${idx + 1}`);
+        }
+        focusFrame(s);
+    });
     $("keys-menu").addEventListener("click", e => {
         const s = cur(), b = s && bridge(s); const t = e.target.closest(".mi"); if (!t) return;
         closeMenus();
         if (!b) return;
         focusFrame(s);
         if (t.dataset.keyI != null) b.sendCombo(KEYS[+t.dataset.keyI][2]);
-        else if (t.dataset.switchMon != null) b.switchMonitor?.(Number(t.dataset.switchMon));
         else if (t.dataset.keyA) b[t.dataset.keyA]?.();
     });
     function closeMenus() {
         $("keys-menu").classList.remove("open"); $("sb-keys").setAttribute("aria-expanded", "false");
+        $("mon-menu").classList.remove("open"); $("sb-mon").setAttribute("aria-expanded", "false");
         $("quick-menu").classList.remove("open"); $("sb-add").setAttribute("aria-expanded", "false");
         const mm = $("more-menu"), mb = $("more-btn");
         if (mm) mm.classList.remove("open");
@@ -667,6 +700,11 @@
         if (b && b.clipboardOpen()) b.toggleClipboard();
         $("sb-clip").setAttribute("aria-expanded", "false");
     }
+    $("sb-mon").onclick = () => {
+        const o = !$("mon-menu").classList.contains("open");
+        closeMenus();
+        if (o) { renderMonMenu(cur()); $("mon-menu").classList.add("open"); $("sb-mon").setAttribute("aria-expanded", "true"); }
+    };
     $("sb-add").onclick = () => {
         const o = !$("quick-menu").classList.contains("open");
         closeMenus();
@@ -731,7 +769,7 @@
     let hideT = null;
     const isFs = () => $("session").classList.contains("fs");
     const showBar = () => { if (!isFs()) return; clearTimeout(hideT); $("sbar").classList.add("show"); $("edge-hint").style.opacity = 0; };
-    const menuOpen = () => { const s = cur(), b = s && bridge(s); return $("keys-menu").classList.contains("open") || $("quick-menu").classList.contains("open") || (b && b.clipboardOpen()); };
+    const menuOpen = () => { const s = cur(), b = s && bridge(s); return $("keys-menu").classList.contains("open") || $("mon-menu").classList.contains("open") || $("quick-menu").classList.contains("open") || (b && b.clipboardOpen()); };
     const hideBar = (ms = 500) => { if (!isFs()) return; clearTimeout(hideT); hideT = setTimeout(() => { if (!isFs()) return; if (menuOpen() || $("sbar").matches(":hover")) return hideBar(); $("sbar").classList.remove("show"); $("edge-hint").style.opacity = 1; }, ms); };
     function flashBar() { if (!isFs()) return; showBar(); hideBar(2500); }
     $("edge").addEventListener("mouseenter", showBar);

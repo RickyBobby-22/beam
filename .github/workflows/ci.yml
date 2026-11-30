@@ -49,6 +49,23 @@ jobs:
           (cd ../installer && GOOS=windows GOARCH=amd64 go vet ./... && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o /tmp/BeamSetup.exe .)
           ls -lh /tmp/beam-agent* /tmp/BeamSetup.exe
 
+  engine:
+    name: beam-engine (Win64 C++)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64, CMake, and Ninja
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 cmake ninja-build
+      - name: Cache beam-engine win64 dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/beam-engine-deps
+          key: beam-engine-deps-win64-v1-${{ hashFiles('engine/fetch-deps.sh', 'engine/build-deps-win64.sh') }}
+      - name: Build win64 dependencies
+        run: BEAM_ENGINE_DEPS=~/beam-engine-deps bash engine/build-deps-win64.sh
+      - name: Cross-compile beam-engine.exe
+        run: BEAM_ENGINE_DEPS=~/beam-engine-deps bash engine/build-win64.sh
+
   secret-scan:
     name: Secret Scan (gitleaks)
     runs-on: ubuntu-latest
