@@ -749,12 +749,12 @@
     $("sb-mon").onclick = () => {
         const o = !$("mon-menu").classList.contains("open");
         closeMenus();
-        if (o) { renderMonMenu(cur()); $("mon-menu").classList.add("open"); $("sb-mon").setAttribute("aria-expanded", "true"); }
+        if (o) { showBar(); renderMonMenu(cur()); $("mon-menu").classList.add("open"); $("sb-mon").setAttribute("aria-expanded", "true"); }
     };
     $("sb-qual").onclick = () => {
         const o = !$("qual-menu").classList.contains("open");
         closeMenus();
-        if (o) { renderQualMenu(cur()); $("qual-menu").classList.add("open"); $("sb-qual").setAttribute("aria-expanded", "true"); }
+        if (o) { showBar(); renderQualMenu(cur()); $("qual-menu").classList.add("open"); $("sb-qual").setAttribute("aria-expanded", "true"); }
     };
     $("sb-add").onclick = () => {
         const o = !$("quick-menu").classList.contains("open");
@@ -976,8 +976,10 @@
     });
     document.addEventListener("click", e => {
         const t = e.target;
-        if (!t.closest("#sb-keys, #keys-menu, #sb-add, #quick-menu")) {
+        if (!t.closest("#sb-keys, #keys-menu, #sb-mon, #mon-menu, #sb-qual, #qual-menu, #sb-add, #quick-menu")) {
             $("keys-menu").classList.remove("open"); $("sb-keys").setAttribute("aria-expanded", "false");
+            $("mon-menu").classList.remove("open"); $("sb-mon").setAttribute("aria-expanded", "false");
+            $("qual-menu").classList.remove("open"); $("sb-qual").setAttribute("aria-expanded", "false");
             $("quick-menu").classList.remove("open"); $("sb-add").setAttribute("aria-expanded", "false");
         }
         if (t.closest("[data-open-add]")) { openAdd(); return; }
