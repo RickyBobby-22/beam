@@ -18,7 +18,6 @@ jobs:
         run: |
           node --check hub/beam-hub.js
           node --check web/beam.js
-          node --check web/bridge.js
           node --check hub/shell-static/stream.js
           node --check hub/ps5-static/stream.js
       - name: Build web bundle
@@ -47,7 +46,8 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o /tmp/beam-agent.exe .
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o /tmp/beam-agent-linux-amd64 .
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o /tmp/beam-agent-linux-arm64 .
-          ls -lh /tmp/beam-agent*
+          (cd ../installer && GOOS=windows GOARCH=amd64 go vet ./... && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o /tmp/BeamSetup.exe .)
+          ls -lh /tmp/beam-agent* /tmp/BeamSetup.exe
 
   secret-scan:
     name: Secret Scan (gitleaks)

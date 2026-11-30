@@ -34,8 +34,9 @@ Measured end-to-end click-to-pixel (`engine/bench/flip-target.html`, 30/30 sampl
 | **beam-agent** | `agent/` | Go (stdlib only) | Runs on each Windows or Linux device. Maintains outbound WebSocket to `beam-hub`, verifies owner JWTs, supervises local plugins, serves Linux PTYs. |
 | **beam-engine** | `engine/` | C++20 (`libdatachannel`, NVENC/MF, Opus) | Native low-latency desktop capture, H.264 encode, audio, multi-monitor, pointer lock, and clipboard sync. Windows production; Linux X11 experimental. |
 | **beam-ps5-bridge** | `ps5-bridge/` | Go + `libchiaki` + `pion/webrtc` | Optional Windows LAN bridge for PS5 Remote Play. |
+| **beam-setup** | `installer/` | Go (Win32 GUI, zero deps) | Native Windows installer (`BeamSetup.exe`) with UAC, auto-upgrade, Start Menu shortcut, and Add/Remove Programs uninstaller. |
 | **Web UI** | `web/` | Vanilla HTML/CSS/JS | Elevated Liquid Glass workspace, zero frontend build framework. |
-| **Installers** | `setup/` | PowerShell & Bash | One-click Windows `.cmd` setup and one-line Linux `systemd` installer. |
+| **Installers** | `setup/` | PowerShell & Bash | One-line Linux `systemd` installer and optional PS5 bridge setup. |
 
 ## Quick Start (Self-Hosted)
 
@@ -56,18 +57,18 @@ docker compose up -d --build
 Or run directly with Node.js + systemd using [`hub/deploy/beam-hub.service`](hub/deploy/beam-hub.service):
 
 ```bash
-bash hub/fetch-moonlight-static.sh
 bash hub/fetch-shell-static.sh
 bash web/build.sh
 bash setup/build.sh
 (cd agent && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../hub/files/beam-agent.exe .)
 (cd agent && CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../hub/files/beam-agent-linux-amd64 .)
 (cd agent && CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o ../hub/files/beam-agent-linux-arm64 .)
+(cd installer && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui" -o ../hub/files/BeamSetup.exe .)
 ```
 
 ### 3. Add your first device
 Open your Beam URL in a browser → **Add a device**:
-- **Windows PC:** Download `Beam Setup.cmd`, run it on the PC, and confirm it in the browser.
+- **Windows PC:** Download **`BeamSetup.exe`**, run it on the PC (auto-fills from clipboard, or updates an existing install with no code), and confirm it in the browser.
 - **Linux server:** Copy the one-time `curl | sudo sh` command, run it over SSH/console, and confirm.
 - **PlayStation 5 (optional):** Enable **Console Remote Play (PS5)** in Settings (gear icon), then run `Beam PS5 Setup.cmd` on a Windows PC on the same LAN.
 

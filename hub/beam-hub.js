@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// beam-hub: accounts (Cloudflare Access / Google), devices, enrollment, agent tunnels, Moonlight API proxy.
+// beam-hub: accounts (Cloudflare Access / Google), devices, enrollment, agent tunnels, Beam Engine & PS5 API proxy.
 // Zero dependencies (Node >= 20). See docs/v2-design.md for the security rules this follows.
 "use strict";
 const http = require("node:http");
@@ -14,11 +14,10 @@ const CFG = {
     bind: env("BEAM_BIND", "127.0.0.1"),
     dataDir: env("BEAM_DATA", path.join(__dirname, "data")),
     webDir: env("BEAM_WEB", path.join(__dirname, "..", "web", "dist")),
-    moonlightDir: env("BEAM_MOONLIGHT_STATIC", path.join(__dirname, "moonlight-static")),
     ps5Dir: env("BEAM_PS5_STATIC", path.join(__dirname, "ps5-static")),
     shellDir: env("BEAM_SHELL_STATIC", path.join(__dirname, "shell-static")),
     engineDir: env("BEAM_ENGINE_STATIC", env("BEAM_ENGINE_WEB", path.join(__dirname, "..", "engine", "web"))),
-    filesDir: env("BEAM_FILES", path.join(__dirname, "files")), // agent exe etc. for the installer
+    filesDir: env("BEAM_FILES", path.join(__dirname, "files")), // BeamSetup.exe, agent binaries, plugins
     publicUrl: env("BEAM_PUBLIC_URL", "http://127.0.0.1:8183"),
     accessTeam: env("BEAM_ACCESS_TEAM", ""),       // e.g. "myteam" -> myteam.cloudflareaccess.com
     accessAud: env("BEAM_ACCESS_AUD", ""),         // the Beam Access app's AUD tag
@@ -244,7 +243,7 @@ function userPrefs(email) {
 }
 
 // ---------------- setup scripts & binary manifest ----------------
-const AGENT_VERSION = "0.4.4";
+const AGENT_VERSION = "0.5.0";
 const shaCache = new Map();
 function fileSha256(name, fallback) {
     try {
@@ -268,11 +267,6 @@ function buildManifest() {
     add(engine, "linux-amd64", "beam-engine-linux-amd64");
     add(ps5, "windows-amd64", "beam-ps5-bridge.exe");
     return { agentVersion: AGENT_VERSION, agent, plugins: { engine, ps5 } };
-}
-function setupScript(code) {
-    const tpl = fs.readFileSync(path.join(CFG.filesDir, "Beam Setup.cmd"), "utf8");
-    const agentSha = fileSha256("beam-agent.exe", "__BEAM_AGENT_SHA256__");
-    return tpl.replace(/__BEAM_URL__/g, CFG.publicUrl).replace(/__BEAM_ENROLL_CODE__/g, code).replace(/__BEAM_AGENT_SHA256__/g, agentSha);
 }
 function ps5SetupScript(code) {
     const tpl = fs.readFileSync(path.join(CFG.filesDir, "Beam PS5 Setup.cmd"), "utf8");
@@ -325,7 +319,9 @@ async function handle(req, res) {
         try { return json(res, 200, { iceServers: await iceServers() }); } catch (e) { return json(res, 502, { error: e.message }); }
     }
     if (p === "/agent/manifest" && req.method === "GET") {
-        const d = deviceByToken(req); if (!d) return json(res, 401, { error: "unknown device" });
+        pruneEnroll();
+        const e = db.enroll[sha256(url.searchParams.get("code") || "")];
+        if (!e && !deviceByToken(req)) return json(res, 401, { error: "unknown device" });
         return json(res, 200, buildManifest());
     }
     if (p === "/agent/install.sh" && req.method === "GET") {
@@ -359,8 +355,7 @@ async function handle(req, res) {
         const code = rid(12);
         db.enroll[sha256(code)] = { owner: email, expires: Date.now() + 15 * 60_000, used: false, byAdmin: true };
         audit({ type: "admin-enroll-code", user: email });
-        if (body.rawCode === true) return json(res, 200, { code });
-        return send(res, 200, setupScript(code), "application/octet-stream");
+        return json(res, 200, { code, beamUrl: CFG.publicUrl, setupString: `BEAM_SETUP ${CFG.publicUrl} ${code}` });
     }
 
     // ---- everything else needs a signed-in user ----
@@ -387,17 +382,19 @@ async function handle(req, res) {
         save();
         return json(res, 200, {
             code, expires: Date.now() + 15 * 60_000,
-            download: `/api/beam/setup/${code}/Beam%20Setup.cmd`,
+            beamUrl: CFG.publicUrl,
+            setupString: `BEAM_SETUP ${CFG.publicUrl} ${code}`,
+            download: `/api/beam/setup/BeamSetup.exe`,
             ps5Download: `/api/beam/setup/${code}/Beam%20PS5%20Setup.cmd`,
             linuxCmd: `curl -fsSL "${CFG.publicUrl}/agent/install.sh?code=${code}" | sudo sh`,
         });
     }
     let m;
-    if ((m = p.match(/^\/api\/beam\/setup\/([0-9a-f]{24})\/Beam(?: |%20)Setup\.cmd$/)) && req.method === "GET") {
-        pruneEnroll();
-        const e = db.enroll[sha256(m[1])];
-        if (!e || e.owner !== user.email) return json(res, 403, { error: "This download link expired. Start again from Add a device." });
-        return send(res, 200, setupScript(m[1]), "application/octet-stream", { "Content-Disposition": 'attachment; filename="Beam Setup.cmd"' });
+    if (p === "/api/beam/setup/BeamSetup.exe" && req.method === "GET") {
+        const fp = path.join(CFG.filesDir, "BeamSetup.exe");
+        if (!fs.existsSync(fp)) return json(res, 404, { error: "BeamSetup.exe not built on this hub." });
+        res.writeHead(200, { ...SEC_HEADERS, "Content-Type": "application/octet-stream", "Content-Disposition": 'attachment; filename="BeamSetup.exe"', "Cache-Control": "no-store" });
+        return fs.createReadStream(fp).pipe(res);
     }
     if ((m = p.match(/^\/api\/beam\/setup\/([0-9a-f]{24})\/Beam(?: |%20)PS5(?: |%20)Setup\.cmd$/)) && req.method === "GET") {
         pruneEnroll();
@@ -442,13 +439,12 @@ async function handle(req, res) {
         return json(res, 200, { ok: true });
     }
 
-    // ---- per-device Moonlight pages + API ----
+    // ---- per-device stream pages + API ----
     if ((m = p.match(/^\/d\/([0-9a-f]{16})(\/.*)?$/))) {
         const d = ownedDevice(user.email, m[1]);
         if (!d) return json(res, 404, { error: "not found" });
         if (!d.confirmed) return json(res, 403, { error: "Confirm this computer in Beam first." });
         const rest = m[2] || "/";
-        if (rest === "/config.js") return send(res, 200, `window.__CONFIG_JS__ = ${JSON.stringify({ path_prefix: `/d/${d.id}` })}`, "text/javascript; charset=utf-8");
         if (rest === "/api/engine/ice" && req.method === "GET") {
             try { return json(res, 200, { iceServers: await iceServers() }); }
             catch { return json(res, 200, { iceServers: [{ urls: ["stun:stun.cloudflare.com:3478"] }] }); }
@@ -456,9 +452,8 @@ async function handle(req, res) {
         if (!rest.startsWith("/api/")) {
             // Static stream pages and assets, from Beam's pinned copy (never from the device).
             const rel = rest === "/" ? "index.html" : rest.slice(1);
-            if (rel === "beam/bridge.js") return serveFile(res, CFG.webDir, "bridge.js");
             if (rel === "engine" || rel === "engine/" || rel === "engine/index.html") return serveFile(res, CFG.engineDir, "index.html");
-            const staticDir = d.kind === "ps5" ? CFG.ps5Dir : d.kind === "shell" ? CFG.shellDir : CFG.moonlightDir;
+            const staticDir = d.kind === "ps5" ? CFG.ps5Dir : d.kind === "shell" ? CFG.shellDir : CFG.engineDir;
             return serveFile(res, staticDir, rel);
         }
         if (!agentOnline(d.id)) return json(res, 503, { error: `${d.name} is offline (its Beam agent isn't connected).` });

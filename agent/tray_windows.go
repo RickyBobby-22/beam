@@ -268,7 +268,7 @@ func updateTrayVisuals() {
 			} else if st.EngineEnabled {
 				tip = fmt.Sprintf("Beam — %s · Ready (Beam Engine)", name)
 			} else {
-				tip = fmt.Sprintf("Beam — %s · Ready (Moonlight)", name)
+				tip = fmt.Sprintf("Beam — %s · Engine paused", name)
 			}
 		default:
 			tip = fmt.Sprintf("Beam — %s · Connecting…", name)
@@ -399,7 +399,7 @@ func execCommand(id int) {
 			return
 		}
 		if st.EngineEnabled {
-			runAction("disable-engine", "Switching to Moonlight…", "Switched to Moonlight Web")
+			runAction("disable-engine", "Pausing Beam Engine…", "Beam Engine paused")
 		} else {
 			runAction("enable-engine", "Starting Beam Engine…", "Beam Engine enabled")
 		}
@@ -785,7 +785,7 @@ func paintFlyout(hwnd uintptr) {
 	}
 	drawText(memDC, ownerStr, rect{cardR.Left + dpiScale(14), cardR.Top + dpiScale(35), cardR.Right - dpiScale(14), cardR.Top + dpiScale(55)}, fMeta, colLabel3, dtLeft|dtVCenter|dtSingleLine|dtEndEllipsis)
 
-	engLine := "Engine: Moonlight Web"
+	engLine := "Beam Engine · paused"
 	if !st.Reachable {
 		engLine = "Agent not responding on localhost"
 	} else if st.EngineEnabled {

@@ -1,5 +1,5 @@
-// Beam: a remote-desktop manager on top of Moonlight Web.
-// v2: served by the Beam server. Your computers come from /api/beam; each one's Moonlight API is /d/<device>/api (checked by the server and the PC).
+// Beam: self-hosted remote desktop & terminal hub powered by Beam Engine.
+// Served by beam-hub; devices come from /api/beam, each device's API is /d/<device>/api (verified by hub and agent).
 (() => {
     "use strict";
     const $ = id => document.getElementById(id);
@@ -81,19 +81,17 @@
             } catch { h.state = "bad"; }
             return;
         }
-        if (!h.hostId) { h.state = "chk"; return; }
-        try { const d = (await (await devApi(h, "/host", { query: { host_id: h.hostId } })).json()).host; h.detail = d; h.state = stateOf(d) || "bad"; }
-        catch (e) { h.state = "bad"; }
+        try {
+            h.engine = await (await devApi(h, "/engine/stats", { timeout: 2500 })).json();
+            h.state = h.engine.streaming ? "warn" : "ok";
+        } catch {
+            h.engine = null;
+            h.state = "ok";
+        }
     }
     async function loadDetail(h) {
         if (!h.confirmed || !h.online) return;
         await refreshState(h);
-        if (!isPs5(h) && !isShell(h)) {
-            await Promise.all([
-                (async () => { try { if (!h.apps && h.hostId) h.apps = (await (await devApi(h, "/apps", { query: { host_id: h.hostId } })).json()).apps; } catch { } })(),
-                (async () => { try { h.engine = await (await devApi(h, "/engine/stats", { timeout: 2500 })).json(); } catch { h.engine = null; } })(),
-            ]);
-        }
         try { h.activity = (await (await api(`/api/beam/devices/${h.id}/activity`)).json()).activity; } catch { }
         if (view === "host" && selected === h.id && document.activeElement?.id !== "rename-in") renderHost();
     }
@@ -271,18 +269,14 @@
         if (isShell(h)) return `<button class="${cls}" type="button" data-connect="${h.id}" ${h.state === "chk" ? "disabled" : ""}>${ic("cpu")}${big ? "Open terminal" : "Terminal"}</button>`;
         return `<button class="${cls}" type="button" data-connect="${h.id}" ${h.state === "chk" ? "disabled" : ""}>${ic("play")}Connect</button>`;
     }
-    const useEngine = h => !isPs5(h) && !isShell(h) && !!h.engine && prefs(h.id).engine !== "moonlight";
     function renderHost() {
         const h = hosts.get(selected);
         if (!h) { renderEmpty(); return; }
-        const p = prefs(h.id), st = STATE[h.state] || STATE.chk, c = cfgFor(h), d = h.detail, sess = sessionOf(h.id), last = history(h.id);
-        const apps = h.apps || [];
-        const appSel = apps.find(a => a.app_id === p.app) || apps[0];
-        const running = d && d.current_game ? (apps.find(a => a.app_id === d.current_game)?.title || "an app") : null;
+        const p = prefs(h.id), st = STATE[h.state] || STATE.chk, c = cfgFor(h), sess = sessionOf(h.id), last = history(h.id);
         $("crumb").innerHTML = `${esc(groupOf(h))} / <b>${esc(nameOf(h))}</b>`;
         const links = (c.links || []).map(l => `<a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">${ic("arrow-square-out")}${esc(l.label)}</a>`).join("");
         const off = h.state === "bad" || h.state === "pending";
-        const engSummary = h.engine ? `Beam Engine · ${esc(h.engine.encoder || "H.264")}${h.engine.encodeUs ? ` (${(h.engine.encodeUs / 1000).toFixed(1)} ms)` : ""}` : null;
+        const engSummary = h.engine ? `Beam Engine · ${esc(h.engine.encoder || "H.264")}${h.engine.encodeUs ? ` (${(h.engine.encodeUs / 1000).toFixed(1)} ms)` : ""}` : "Beam Engine";
         $("view-host").innerHTML = `
         <div style="display:flex;flex-direction:column;gap:16px">
         <div class="hero panel">
@@ -290,16 +284,13 @@
             <span class="pv-shade"></span>${off ? "" : `<span class="pv-play">${ic(sess ? "monitor-play" : "play")}</span>`}
             <span class="pv-tag">${ic("clock")}${sess ? "Live now" : last ? "Last session " + ago(last.ended) : "No sessions yet"}</span></div>
           <div class="hero-info">
-            <span class="h-status"><span class="sd ${sess ? "ok" : st.dot}"></span>${sess ? "Streaming to this browser" : h.state === "warn" && running ? `Online · ${esc(running)} is running` : st.text}</span>
+            <span class="h-status"><span class="sd ${sess ? "ok" : st.dot}"></span>${sess ? "Streaming to this browser" : st.text}</span>
             <h1>${esc(nameOf(h))}</h1><p>${esc(c.subtitle || h.os || "")}</p>
             <dl class="facts">
               <dt>Connection</dt><dd>${h.online ? (isPs5(h) ? "PS5 bridge connected" : "Beam agent connected") + (h.agentVersion ? ` (v${esc(h.agentVersion)})` : "") : h.lastSeen ? "Agent last seen " + esc(ago(h.lastSeen)) : "Agent never connected"}</dd>
               <dt>Last session</dt><dd>${last ? `${esc(ago(last.ended))} · ${dur(last.ended - last.started)}` : "None yet"}</dd>
-              <dt>${isShell(h) ? "Mode" : engSummary ? "Engine" : "Video"}</dt><dd>${isShell(h) ? "Linux PTY · WebSocket" : isPs5(h) ? "H.264 · Opus (Remote Play)" : engSummary || esc(codecs(d) || "…")}</dd>
+              <dt>${isShell(h) ? "Mode" : "Engine"}</dt><dd>${isShell(h) ? "Linux PTY · WebSocket" : isPs5(h) ? "H.264 · Opus (Remote Play)" : engSummary}</dd>
             </dl>
-            ${apps.length && !useEngine(h) ? `<div class="apps"><span class="lb">Open</span><div class="chips">
-              ${apps.map(a => `<button class="chip" type="button" data-app="${esc(a.app_id)}" aria-pressed="${appSel && appSel.app_id === a.app_id}">${ic(/desktop/i.test(a.title) ? "monitor" : "game-controller")}${esc(a.title)}</button>`).join("")}
-            </div></div>` : ""}
             <div class="cta">
               ${connectBtn(h)}
               ${isPs5(h) && (h.state === "ok" || h.state === "warn") ? `<button class="btn big" type="button" data-ps5-sleep="${h.id}">${ic("power")}Rest Mode</button>` : ""}
@@ -308,12 +299,11 @@
                 <span class="more-menu glass" id="more-menu" role="menu">
                   <button class="mi" type="button" data-refresh="${h.id}">Check again</button>
                   ${h.online && latestAgentVersion && h.agentVersion && h.agentVersion !== latestAgentVersion ? `<button class="mi" type="button" data-update-agent="${h.id}">Update agent (to v${esc(latestAgentVersion)})</button>` : ""}
-                  ${!isPs5(h) && !isShell(h) && h.online ? `<button class="mi" type="button" data-plugin-engine="${h.id}" data-enable="${h.engine ? "0" : "1"}">${h.engine ? "Disable Beam Engine" : "Enable Beam Engine"}</button>` : ""}
                   ${isPs5(h) && (h.state === "ok" || h.state === "warn") ? `<button class="mi" type="button" data-ps5-sleep="${h.id}">Put in Rest Mode</button>` : ""}
                   <button class="mi" type="button" data-rename="${h.id}">Rename</button>
                   <button class="mi danger" type="button" data-remove="${h.id}">Remove from Beam</button>
                 </span></span>
-              ${h.state === "warn" && !sess ? `<span class="note">Connecting picks up ${esc(running || "the app")} where it is. If someone else is streaming it, they get disconnected.</span>` : h.state === "bad" ? `<span class="note">${isShell(h) ? `Is ${esc(nameOf(h))} on and online? Check that beam-agent.service is running.` : isPs5(h) ? `Is the PS5 bridge PC on and online? Check that beam-agent is running.` : `Is ${esc(nameOf(h))} on and online? The Beam agent starts with Windows.`}</span>` : h.state === "pending" ? `<span class="note">Beam Setup added this device to your account. Confirm it before anyone can connect to it. Didn't set it up yourself? Remove it.</span>` : ""}
+              ${h.state === "warn" && !sess ? `<span class="note">A stream is currently active on this device. Connecting will take over the session.</span>` : h.state === "bad" ? `<span class="note">${isShell(h) ? `Is ${esc(nameOf(h))} on and online? Check that beam-agent.service is running.` : isPs5(h) ? `Is the PS5 bridge PC on and online? Check that beam-agent is running.` : `Is ${esc(nameOf(h))} on and online? The Beam agent starts with Windows.`}</span>` : h.state === "pending" ? `<span class="note">Beam Setup added this device to your account. Confirm it before anyone can connect to it. Didn't set it up yourself? Remove it.</span>` : ""}
             </div>
           </div>
         </div>
@@ -325,7 +315,6 @@
               seg("Frame rate", "ps5Fps", [["30", "30"], ["60", "60"]], { ps5Fps: p.ps5Fps || "60" }) +
               seg("Quality", "ps5Bitrate", [["10000", "10 Mbps"], ["15000", "15 Mbps"], ["30000", "30 Mbps"]], { ps5Bitrate: p.ps5Bitrate || "15000" })
             ) : (
-              (h.engine ? seg("Engine", "engine", [["auto", "Beam Engine"], ["moonlight", "Moonlight"]], { engine: p.engine || "auto" }) : "") +
               seg("Resolution", "res", [["native", "This screen"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]], p) +
               seg("Frame rate", "fps", [["30", "30"], ["60", "60"], ["120", "120"]], p) +
               seg("Quality", "bitrate", [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]], p)
@@ -455,17 +444,11 @@
             appName = "Terminal";
             q = new URLSearchParams({ beamSession: sid });
             frameUrl = `/d/${hostId}/stream.html?` + q;
-        } else if (useEngine(h)) {
-            appName = "Beam Engine";
+        } else {
+            appName = "Desktop";
             sessKind = "engine";
             q = new URLSearchParams({ fps: p.fps, bitrate: p.bitrate, videoSize: p.res, beamSession: sid });
             frameUrl = `/d/${hostId}/engine/?` + q;
-        } else {
-            const app = (h.apps || []).find(a => a.app_id === p.app) || (h.apps || [])[0];
-            if (!app) { toast("Still loading this computer's apps. Try again in a moment."); loadDetail(h); return; }
-            appId = app.app_id; appName = app.title;
-            q = new URLSearchParams({ hostId: h.hostId, appId: app.app_id, fps: p.fps, videoSize: p.res, bitrate: p.bitrate, dataTransport: "webrtc", beamSession: sid });
-            frameUrl = `/d/${hostId}/stream.html?` + q;
         }
         const frame = document.createElement("iframe");
         frame.title = `${nameOf(h)} remote stream`;
@@ -777,18 +760,19 @@
         $("add-1-shell").hidden = addKind !== "shell";
         $("add-1-ps5").hidden = addKind !== "ps5";
         $("add-download").hidden = addStep !== 1;
-        $("add-download").textContent = addKind === "shell" ? "Get install command" : addKind === "ps5" ? "Download Beam PS5 Setup" : "Download Beam Setup";
+        $("add-download").textContent = addKind === "shell" ? "Get install command" : addKind === "ps5" ? "Download Beam PS5 Setup" : "Download BeamSetup.exe";
         $("add-next").hidden = addStep !== 2 || !addFound;
         $("add-next").textContent = "Yes, it's mine";
         $("add-cancel").textContent = addStep === 3 ? "Done" : "Close";
         if (addStep === 2) {
             $("add-wait").hidden = !!addFound;
             $("add-found").hidden = !addFound;
-            $("add-wait-t").textContent = addKind === "shell" ? "Run this on your Linux server" : addKind === "ps5" ? "Run Beam PS5 Setup on your PC" : "Run Beam Setup on that PC";
-            $("add-wait-p").textContent = addKind === "shell" ? "Paste it into SSH or the Proxmox console. This page notices when the server checks in." : addKind === "ps5" ? "Follow the wizard to import from chiaki-ng or pair with your PS5's 8-digit PIN." : "It takes a few minutes. This page notices when the PC checks in.";
+            $("add-wait-t").textContent = addKind === "shell" ? "Run this on your Linux server" : addKind === "ps5" ? "Run Beam PS5 Setup on your PC" : "Run BeamSetup.exe on that PC";
+            $("add-wait-p").textContent = addKind === "shell" ? "Paste it into SSH or the Proxmox console. This page notices when the server checks in." : addKind === "ps5" ? "Follow the wizard to import from chiaki-ng or pair with your PS5's 8-digit PIN." : "Double-click BeamSetup.exe — it auto-fills from your clipboard, or click Paste Code.";
             $("add-wait-s").textContent = addKind === "shell" ? "Waiting for the server to check in" : addKind === "ps5" ? "Waiting for your PS5 bridge to check in" : "Waiting for the PC to check in";
-            $("add-cmd-wrap").hidden = addKind !== "shell" || !addLinuxCmd;
+            $("add-cmd-wrap").hidden = (addKind !== "shell" && addKind !== "pc") || !addLinuxCmd;
             $("add-cmd").textContent = addLinuxCmd;
+            $("add-copy").lastChild.textContent = addKind === "pc" ? "Copy setup code" : "Copy command";
             if (addFound) $("add-found-name").textContent = addFound.rawName;
         }
     }
@@ -804,7 +788,9 @@
             } else if (addKind === "ps5") {
                 const a = document.createElement("a"); a.href = r.ps5Download; a.download = "Beam PS5 Setup.cmd"; document.body.appendChild(a); a.click(); a.remove();
             } else {
-                const a = document.createElement("a"); a.href = r.download; a.download = "Beam Setup.cmd"; document.body.appendChild(a); a.click(); a.remove();
+                addLinuxCmd = r.setupString || "";
+                try { if (addLinuxCmd) await navigator.clipboard.writeText(addLinuxCmd); } catch { }
+                const a = document.createElement("a"); a.href = r.download; a.download = "BeamSetup.exe"; document.body.appendChild(a); a.click(); a.remove();
             }
             addStep = 2; paintAdd();
             clearInterval(addTimer);

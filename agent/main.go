@@ -1,6 +1,6 @@
 // beam-agent: runs on each device. Keeps an outbound WebSocket to beam-hub, verifies every request's
-// Cloudflare Access token against the PC's owner, forwards an allow-list of Moonlight Web API calls to the local
-// Moonlight Web (127.0.0.1 only), and keeps Moonlight Web running. No dependencies beyond the Go standard library.
+// Cloudflare Access token against the PC's owner, forwards an allow-list of Beam Engine / PS5 bridge API calls
+// to localhost (127.0.0.1 only), and supervises Beam Engine. No dependencies beyond the Go standard library.
 package main
 
 import (
@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.4.4"
+const version = "0.5.0"
 
 type Config struct {
 	BeamURL     string   `json:"beamUrl"`
@@ -47,13 +47,9 @@ type Config struct {
 	AccessTeam  string   `json:"accessTeam"`
 	AccessAud   string   `json:"accessAud"`
 	PathPrefix  string   `json:"pathPrefix"`
-	MWPort      int      `json:"moonlightPort"`
 	PS5Port     int      `json:"ps5Port,omitempty"`
 	InsecureDev bool     `json:"insecureDev,omitempty"` // only when the server runs without Cloudflare Access (local tests)
 }
-
-const mwUserHeader = "X-Beam-User"
-const mwUser = "beam"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -61,33 +57,30 @@ func main() {
 			_ = runTray()
 			return
 		}
-		fmt.Println("usage: beam-agent install|run|tray|turn|pair|version [flags]")
+		fmt.Println("usage: beam-agent install|run|tray|turn|uninstall|version [flags]")
 		os.Exit(2)
 	}
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-	dir := fs.String("dir", defaultDir(), "install folder (holds agent.json and moonlight-web)")
+	dir := fs.String("dir", defaultDir(), "install folder (holds agent.json and plugins)")
 	beamURL := fs.String("url", "", "Beam URL (install)")
 	code := fs.String("code", "", "one-time enrollment code (install)")
 	name := fs.String("name", hostname(), "computer name shown in Beam (install)")
 	kind := fs.String("kind", "pc", "device kind: pc, shell, or ps5 (install)")
-	sunUser := fs.String("sunshine-user", "", "Sunshine admin user (pair)")
-	sunPass := fs.String("sunshine-pass", "", "Sunshine admin password (pair)")
-	port := fs.Int("moonlight-port", 47800, "local port for Moonlight Web (install)")
 	ps5Port := fs.Int("ps5-port", 47801, "local port for PS5 bridge (install)")
 	_ = fs.Parse(os.Args[2:])
 	var err error
 	switch cmd {
 	case "install":
-		err = install(*dir, *beamURL, *code, *name, *kind, *port, *ps5Port)
+		err = install(*dir, *beamURL, *code, *name, *kind, *ps5Port)
 	case "run":
 		err = run(*dir)
 	case "tray":
 		err = runTray()
 	case "turn":
 		err = turn(*dir)
-	case "pair":
-		err = pair(*dir, *sunUser, *sunPass)
+	case "uninstall":
+		err = runUninstall(*dir)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -116,20 +109,30 @@ func loadConfig(dir string) (*Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, err
 	}
-	if c.MWPort == 0 {
-		c.MWPort = 47800
-	}
 	if c.PS5Port == 0 {
 		c.PS5Port = 47801
 	}
 	if c.Kind == "" {
 		c.Kind = "pc"
 	}
+	// Beam Engine is built-in for all PC devices.
+	if c.Kind == "pc" {
+		hasEngine := false
+		for _, p := range c.Plugins {
+			if p == "engine" {
+				hasEngine = true
+				break
+			}
+		}
+		if !hasEngine {
+			c.Plugins = append(c.Plugins, "engine")
+		}
+	}
 	return &c, nil
 }
 
 // ---------------- install ----------------
-func install(dir, beamURL, code, name, kind string, port, ps5Port int) error {
+func install(dir, beamURL, code, name, kind string, ps5Port int) error {
 	if beamURL == "" || code == "" {
 		return errors.New("-url and -code are required")
 	}
@@ -156,8 +159,12 @@ func install(dir, beamURL, code, name, kind string, port, ps5Port int) error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("Beam refused the enrollment: %s", r.Error)
 	}
-	c := Config{BeamURL: beamURL, DeviceID: r.DeviceID, Token: r.Token, Owner: strings.ToLower(r.Owner), Kind: kind, AccessTeam: r.AccessTeam,
-		AccessAud: r.AccessAud, PathPrefix: r.PathPrefix, MWPort: port, PS5Port: ps5Port, InsecureDev: r.AccessTeam == ""}
+	var plugins []string
+	if kind == "pc" {
+		plugins = []string{"engine"}
+	}
+	c := Config{BeamURL: beamURL, DeviceID: r.DeviceID, Token: r.Token, Owner: strings.ToLower(r.Owner), Kind: kind, Plugins: plugins, AccessTeam: r.AccessTeam,
+		AccessAud: r.AccessAud, PathPrefix: r.PathPrefix, PS5Port: ps5Port, InsecureDev: r.AccessTeam == ""}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -165,44 +172,9 @@ func install(dir, beamURL, code, name, kind string, port, ps5Port int) error {
 	if err := os.WriteFile(filepath.Join(dir, "agent.json"), cb, 0o600); err != nil {
 		return err
 	}
-	if kind == "pc" {
-		if err := writeMoonlightConfig(dir, &c); err != nil {
-			return err
-		}
-	}
 	out, _ := json.Marshal(map[string]string{"deviceId": c.DeviceID, "owner": c.Owner, "kind": c.Kind})
 	fmt.Println(string(out))
 	return nil
-}
-
-func writeMoonlightConfig(dir string, c *Config) error {
-	mwDir := filepath.Join(dir, "moonlight-web")
-	if err := os.MkdirAll(filepath.Join(mwDir, "server"), 0o700); err != nil {
-		return err
-	}
-	self, _ := os.Executable()
-	turnCmd := filepath.Join(dir, "turn.cmd")
-	if runtime.GOOS == "windows" {
-		_ = os.WriteFile(turnCmd, []byte("@echo off\r\n\""+self+"\" turn -dir \""+dir+"\"\r\n"), 0o700)
-	} else {
-		turnCmd = filepath.Join(dir, "turn.sh")
-		_ = os.WriteFile(turnCmd, []byte("#!/bin/sh\nexec \""+self+"\" turn -dir \""+dir+"\"\n"), 0o700)
-	}
-	cfg := map[string]any{
-		"data_storage": map[string]any{"type": "json", "path": "server/data.json", "session_expiration_check_interval": map[string]any{"secs": 300, "nanos": 0}},
-		"webrtc": map[string]any{"ice_servers": []any{}, "ice_server_script": turnCmd, "port_range": map[string]any{"min": 40000, "max": 40010},
-			"nat_1to1": nil, "include_loopback_candidates": false},
-		"web_server": map[string]any{
-			"bind_address": fmt.Sprintf("127.0.0.1:%d", c.MWPort), "certificate": nil, "url_path_prefix": c.PathPrefix,
-			"session_cookie_secure": false, "session_cookie_expiration": map[string]any{"secs": 86400, "nanos": 0},
-			"first_login_create_admin": true, "first_login_assign_global_hosts": true,
-			"forwarded_header": map[string]any{"username_header": mwUserHeader, "auto_create_missing_user": true, "ignore_case": true},
-		},
-		"moonlight": map[string]any{"default_http_port": 47989, "pair_device_name": "beam"},
-		"log":       map[string]any{"level_filter": "INFO", "file_path": "server/moonlight-web.log", "dev_venator": false},
-	}
-	b, _ := json.MarshalIndent(cfg, "", "  ")
-	return os.WriteFile(filepath.Join(mwDir, "server", "config.json"), b, 0o600) // no BOM: Moonlight refuses BOMs
 }
 
 func linuxPrettyOS() string {
@@ -228,8 +200,7 @@ func osVersion() string {
 	return strings.TrimSpace(string(out))
 }
 
-// ---------------- local Moonlight Web ----------------
-func (c *Config) mwURL(p string) string { return fmt.Sprintf("http://127.0.0.1:%d%s", c.MWPort, p) }
+// ---------------- local PS5 bridge ----------------
 func (c *Config) ps5URL(p string) string {
 	return fmt.Sprintf("http://127.0.0.1:%d%s", c.PS5Port, p)
 }
@@ -266,214 +237,7 @@ func supervisePS5Bridge(dir string, c *Config) {
 	}
 }
 
-func mwRequest(c *Config, method, p string, body []byte, ctype string) (*http.Response, error) {
-	req, err := http.NewRequest(method, c.mwURL(p), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set(mwUserHeader, mwUser)
-	if ctype != "" {
-		req.Header.Set("Content-Type", ctype)
-	}
-	return http.DefaultClient.Do(req)
-}
-
-func waitMoonlight(c *Config, d time.Duration) error {
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		if r, err := mwRequest(c, "GET", c.PathPrefix+"/api/authenticate", nil, ""); err == nil {
-			r.Body.Close()
-			if r.StatusCode < 500 {
-				return nil
-			}
-		}
-		time.Sleep(time.Second)
-	}
-	return errors.New("Moonlight Web didn't start")
-}
-
-func superviseMoonlight(dir string) {
-	mwDir := filepath.Join(dir, "moonlight-web")
-	exe := filepath.Join(mwDir, "web-server")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	backoff := time.Second
-	for {
-		if _, err := os.Stat(exe); err != nil {
-			log.Printf("Moonlight Web not found at %s", exe)
-			time.Sleep(30 * time.Second)
-			continue
-		}
-		cmd := exec.Command(exe)
-		cmd.Dir = mwDir
-		start := time.Now()
-		err := cmd.Run()
-		log.Printf("Moonlight Web exited (%v); restarting", err)
-		if time.Since(start) > time.Minute {
-			backoff = time.Second
-		}
-		time.Sleep(backoff)
-		if backoff < 30*time.Second {
-			backoff *= 2
-		}
-	}
-}
-
-func localHostID(c *Config) (uint32, error) {
-	r, err := mwRequest(c, "GET", c.PathPrefix+"/api/hosts", nil, "")
-	if err != nil {
-		return 0, err
-	}
-	defer r.Body.Close()
-	line, err := bufio.NewReader(r.Body).ReadBytes('\n')
-	if err != nil && len(line) == 0 {
-		return 0, err
-	}
-	var h struct {
-		Hosts []struct {
-			HostID uint32 `json:"host_id"`
-		} `json:"hosts"`
-	}
-	if err := json.Unmarshal(line, &h); err != nil || len(h.Hosts) == 0 {
-		return 0, errors.New("no host yet")
-	}
-	return h.Hosts[0].HostID, nil
-}
-
-// ---------------- pair (local Moonlight Web <-> local Sunshine) ----------------
-func pair(dir, user, pass string) error {
-	c, err := loadConfig(dir)
-	if err != nil {
-		return err
-	}
-	if err := waitMoonlight(c, 60*time.Second); err != nil {
-		return err
-	}
-	// 1. Make sure the local Sunshine is a host in Moonlight Web.
-	hostID, err := localHostID(c)
-	if err != nil {
-		body, _ := json.Marshal(map[string]any{"address": "127.0.0.1", "http_port": 47989})
-		r, err := mwRequest(c, "POST", c.PathPrefix+"/api/host", body, "application/json")
-		if err != nil {
-			return err
-		}
-		var hr struct {
-			Host struct {
-				HostID uint32 `json:"host_id"`
-				Paired string `json:"paired"`
-			} `json:"host"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&hr)
-		r.Body.Close()
-		if r.StatusCode != 200 {
-			return fmt.Errorf("Moonlight Web couldn't add the local Sunshine (HTTP %d). Is Sunshine running?", r.StatusCode)
-		}
-		hostID = hr.Host.HostID
-		if hr.Host.Paired == "Paired" {
-			fmt.Println("already paired")
-			return nil
-		}
-	} else {
-		r, err := mwRequest(c, "GET", fmt.Sprintf("%s/api/host?host_id=%d", c.PathPrefix, hostID), nil, "")
-		if err == nil {
-			var hr struct {
-				Host struct {
-					Paired string `json:"paired"`
-				} `json:"host"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&hr)
-			r.Body.Close()
-			if hr.Host.Paired == "Paired" {
-				fmt.Println("already paired")
-				return nil
-			}
-		}
-	}
-	// 2. Ask Moonlight Web to pair; it answers with a PIN, then waits.
-	body, _ := json.Marshal(map[string]any{"host_id": hostID})
-	r, err := mwRequest(c, "POST", c.PathPrefix+"/api/pair", body, "application/json")
-	if err != nil {
-		return err
-	}
-	defer r.Body.Close()
-	rd := bufio.NewReader(r.Body)
-	first, _ := rd.ReadBytes('\n')
-	var pin struct {
-		Pin string `json:"Pin"`
-	}
-	if json.Unmarshal(first, &pin) != nil || pin.Pin == "" {
-		return fmt.Errorf("Moonlight Web didn't start pairing: %s", strings.TrimSpace(string(first)))
-	}
-	// 3. Give the PIN to Sunshine through its local admin API.
-	if err := sunshineSendPin(user, pass, pin.Pin); err != nil {
-		return err
-	}
-	second, _ := rd.ReadBytes('\n')
-	if !bytes.Contains(second, []byte("Paired")) {
-		return fmt.Errorf("pairing didn't finish: %s", strings.TrimSpace(string(second)))
-	}
-	fmt.Println("paired")
-	return nil
-}
-
-func sunshineSendPin(user, pass, pin string) error {
-	cl := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} // Sunshine's own self-signed cert, localhost only
-	do := func(method string, body []byte) (map[string]any, error) {
-		req, _ := http.NewRequest(method, "https://127.0.0.1:47990/api/pin", bytes.NewReader(body))
-		req.SetBasicAuth(user, pass)
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		r, err := cl.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer r.Body.Close()
-		if r.StatusCode == 401 {
-			return nil, errors.New("Sunshine rejected the login")
-		}
-		var m map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&m)
-		return m, nil
-	}
-	payload := map[string]any{"pin": pin, "name": "Beam"}
-	for i := 0; i < 15; i++ { // newer Sunshine lists the pending request and wants its id
-		m, err := do("GET", nil)
-		if err != nil {
-			return err
-		}
-		list, hasList := m["pairings"].([]any)
-		if !hasList {
-			break
-		}
-		if len(list) > 0 {
-			if last, ok := list[len(list)-1].(map[string]any); ok {
-				if id, ok := last["id"].(string); ok {
-					payload["pairing_id"] = id
-				} else if id, ok := last["pairing_id"].(string); ok {
-					payload["pairing_id"] = id
-				}
-			}
-			break
-		}
-		time.Sleep(time.Second)
-	}
-	b, _ := json.Marshal(payload)
-	m, err := do("POST", b)
-	if err != nil {
-		return err
-	}
-	if st, _ := m["status"].(bool); st {
-		return nil
-	}
-	if s, _ := m["status"].(string); s == "true" {
-		return nil
-	}
-	return fmt.Errorf("Sunshine didn't accept the PIN: %v", m["error"])
-}
-
-// ---------------- turn (Moonlight Web's ice_server_script) ----------------
+// ---------------- turn (ICE/TURN credentials for Beam Engine & PS5 bridge) ----------------
 func turn(dir string) error {
 	c, err := loadConfig(dir)
 	if err != nil {
@@ -547,8 +311,6 @@ func run(dir string) error {
 	log.Printf("beam-agent %s starting (device %s, kind %s, owner %s)", version, c.DeviceID, c.Kind, c.Owner)
 	if c.Kind == "ps5" {
 		go supervisePS5Bridge(dir, c)
-	} else if c.Kind == "pc" {
-		go superviseMoonlight(dir)
 	}
 	ps := newPluginSupervisor(dir, c)
 	ps.sync()
@@ -771,11 +533,7 @@ func session(c *Config, v *verifier, ps *pluginSupervisor) error {
 			w.send(map[string]any{"t": "hello", "version": version, "kind": "shell", "caps": capabilities(c), "name": hostname()})
 			return
 		}
-		if err := waitMoonlight(c, 2*time.Minute); err != nil {
-			log.Printf("%v", err)
-		}
-		id, _ := localHostID(c)
-		w.send(map[string]any{"t": "hello", "version": version, "caps": capabilities(c), "hostId": id, "name": hostname()})
+		w.send(map[string]any{"t": "hello", "version": version, "caps": capabilities(c), "name": hostname()})
 	}()
 	for {
 		raw, err := w.read()
@@ -878,14 +636,11 @@ func session(c *Config, v *verifier, ps *pluginSupervisor) error {
 	}
 }
 
-// Only these Moonlight Web calls may come from Beam. Pairing, users and roles stay local.
+// Only these Beam Engine calls may come from Beam.
 var allowed = []struct {
 	method string
 	re     *regexp.Regexp
 }{
-	{"GET", regexp.MustCompile(`^/api/(authenticate|user|role|hosts|host|apps|app/image)$`)},
-	{"POST", regexp.MustCompile(`^/api/host/(wake|cancel)$`)},
-	{"*", regexp.MustCompile(`^/api/host/stream(/.*)?$`)},
 	{"GET", regexp.MustCompile(`^/api/engine/stats$`)},
 	{"POST", regexp.MustCompile(`^/api/engine/offer$`)},
 }
@@ -951,15 +706,15 @@ func handleReq(c *Config, v *verifier, w *wsConn, m inMsg) {
 		return
 	}
 	body, _ := base64.StdEncoding.DecodeString(m.Body)
-	targetURL := c.mwURL(u.RequestURI())
-	if strings.HasPrefix(apiPath, "/api/engine/") {
-		targetURL = "http://127.0.0.1:47810/api/" + strings.TrimPrefix(apiPath, "/api/engine/")
-	} else if c.Kind == "ps5" {
+	var targetURL string
+	if c.Kind == "ps5" {
 		q := ""
 		if u.RawQuery != "" {
 			q = "?" + u.RawQuery
 		}
 		targetURL = c.ps5URL(apiPath + q)
+	} else {
+		targetURL = "http://127.0.0.1:47810/api/" + strings.TrimPrefix(apiPath, "/api/engine/")
 	}
 	req, err := http.NewRequest(m.Method, targetURL, bytes.NewReader(body))
 	if err != nil {
@@ -971,10 +726,7 @@ func handleReq(c *Config, v *verifier, w *wsConn, m inMsg) {
 			req.Header.Set(h, val)
 		}
 	}
-	if c.Kind != "ps5" && !strings.HasPrefix(apiPath, "/api/engine/") {
-		req.Header.Set(mwUserHeader, mwUser)
-	}
-	if localToken != "" && (c.Kind == "ps5" || strings.HasPrefix(apiPath, "/api/engine/")) {
+	if localToken != "" {
 		req.Header.Set("Authorization", "Bearer "+localToken)
 	}
 	resp, err := proxyClient.Do(req)
@@ -982,7 +734,7 @@ func handleReq(c *Config, v *verifier, w *wsConn, m inMsg) {
 		if c.Kind == "ps5" {
 			fail(502, "PS5 bridge isn't answering on this computer")
 		} else {
-			fail(502, "Moonlight Web isn't answering on this computer")
+			fail(502, "Beam Engine isn't answering on this computer")
 		}
 		return
 	}
