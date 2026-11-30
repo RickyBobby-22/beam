@@ -179,7 +179,7 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             }
             const uint32_t ssrc = 42;
             desc.setDirection(rtc::Description::Direction::SendOnly);
-            desc.addSSRC(ssrc, "beam-video", "beam-stream");
+            desc.addSSRC(ssrc, "beam-video", "beam-stream", "beam-video");
             tr->setDescription(desc);
 
             sess->video = tr;
@@ -216,7 +216,7 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             }
             const uint32_t ssrc = 43;
             desc.setDirection(rtc::Description::Direction::SendOnly);
-            desc.addSSRC(ssrc, "beam-audio", "beam-stream");
+            desc.addSSRC(ssrc, "beam-audio", "beam-stream", "beam-audio");
             tr->setDescription(desc);
 
             sess->audio = tr;
