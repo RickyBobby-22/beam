@@ -244,7 +244,7 @@ function userPrefs(email) {
 }
 
 // ---------------- setup scripts & binary manifest ----------------
-const AGENT_VERSION = "0.4.1";
+const AGENT_VERSION = "0.4.2";
 const shaCache = new Map();
 function fileSha256(name, fallback) {
     try {

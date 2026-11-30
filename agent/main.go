@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.4.1"
+const version = "0.4.2"
 
 type Config struct {
 	BeamURL     string   `json:"beamUrl"`
@@ -546,6 +546,9 @@ func run(dir string) error {
 	}
 	ps := newPluginSupervisor(dir, c)
 	ps.sync()
+	if c.Kind == "pc" {
+		startLocalAPI(dir, c, ps)
+	}
 	go func() {
 		// Periodic background self-update check (every 6 hours; also triggerable on demand from beam-hub).
 		t := time.NewTicker(6 * time.Hour)
@@ -739,6 +742,8 @@ func session(c *Config, v *verifier, ps *pluginSupervisor) error {
 	}
 	defer w.conn.Close()
 	log.Printf("connected to Beam")
+	setActiveSession(true, func() { _ = w.conn.Close() })
+	defer setActiveSession(false, nil)
 	var shellsMu sync.Mutex
 	shells := map[string]*ptySession{}
 	defer func() {

@@ -234,6 +234,16 @@ func (ps *pluginSupervisor) stopAll() {
 	ps.mu.Unlock()
 }
 
+func (ps *pluginSupervisor) restartPlugin(name string) {
+	ps.mu.Lock()
+	if stop, ok := ps.running[name]; ok {
+		close(stop)
+		delete(ps.running, name)
+	}
+	ps.mu.Unlock()
+	ps.sync()
+}
+
 func (ps *pluginSupervisor) setPlugin(name string, enable bool) error {
 	if name != "engine" && name != "ps5" {
 		return fmt.Errorf("unknown plugin %q", name)
