@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -281,14 +283,17 @@ func updateTrayVisuals() {
 
 func pollStatus() {
 	var st agentStatus
-	resp, err := app.client.Get(agentLocalURL + "/local/status")
+	req, err := http.NewRequest("GET", agentLocalURL+"/local/status", nil)
 	if err == nil {
-		if resp.StatusCode == 200 {
-			if json.NewDecoder(resp.Body).Decode(&st) == nil {
-				st.Reachable = true
+		req.Header.Set("X-Beam-Tray", "1")
+		if resp, err := app.client.Do(req); err == nil {
+			if resp.StatusCode == 200 {
+				if json.NewDecoder(resp.Body).Decode(&st) == nil {
+					st.Reachable = true
+				}
 			}
+			resp.Body.Close()
 		}
-		resp.Body.Close()
 	}
 	app.mu.Lock()
 	app.st = st
@@ -349,6 +354,28 @@ func runAction(action, pendingMsg, doneMsg string) {
 	}()
 }
 
+func isSafeBeamURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	if u.Scheme == "http" {
+		h := strings.ToLower(u.Hostname())
+		return h == "127.0.0.1" || h == "localhost"
+	}
+	return false
+}
+
+func isSafeLogPath(p string) bool {
+	if p == "" || strings.HasPrefix(p, `\\`) || !filepath.IsAbs(p) {
+		return false
+	}
+	return strings.EqualFold(filepath.Ext(p), ".log")
+}
+
 func execCommand(id int) {
 	app.mu.RLock()
 	st := app.st
@@ -358,6 +385,10 @@ func execCommand(id int) {
 	case cmdOpenBeam:
 		if st.BeamURL == "" {
 			setToast("Beam agent is offline")
+			return
+		}
+		if !isSafeBeamURL(st.BeamURL) {
+			setToast("Invalid Beam URL")
 			return
 		}
 		shellOpen(st.BeamURL)
@@ -394,6 +425,10 @@ func execCommand(id int) {
 		p := st.LogPath
 		if p == "" {
 			p = `C:\ProgramData\Beam\agent.log`
+		}
+		if !isSafeLogPath(p) {
+			setToast("Invalid log path")
+			return
 		}
 		shellOpen(p)
 		hideFlyout()

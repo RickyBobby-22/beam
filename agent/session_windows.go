@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -149,8 +150,19 @@ func startInSession(sessionID uint32, exe string, args []string, dir string, env
 	}
 	_ = syscall.CloseHandle(pi.Thread)
 
+	var (
+		procMu     sync.Mutex
+		procClosed bool
+	)
 	waitFn := func() error {
-		defer syscall.CloseHandle(pi.Process)
+		defer func() {
+			procMu.Lock()
+			if !procClosed {
+				procClosed = true
+				_ = syscall.CloseHandle(pi.Process)
+			}
+			procMu.Unlock()
+		}()
 		_, err := syscall.WaitForSingleObject(pi.Process, syscall.INFINITE)
 		if err != nil {
 			return err
@@ -165,7 +177,11 @@ func startInSession(sessionID uint32, exe string, args []string, dir string, env
 		return nil
 	}
 	killFn := func() {
-		_ = syscall.TerminateProcess(pi.Process, 1)
+		procMu.Lock()
+		if !procClosed {
+			_ = syscall.TerminateProcess(pi.Process, 1)
+		}
+		procMu.Unlock()
 	}
 	return waitFn, killFn, nil
 }

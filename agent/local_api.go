@@ -27,6 +27,21 @@ func setActiveSession(connected bool, closer func()) {
 	activeConnMu.Unlock()
 }
 
+const localAPIAddr = "127.0.0.1:47809"
+
+func isLocalTrayRequest(r *http.Request) bool {
+	if r.Host != localAPIAddr {
+		return false
+	}
+	if r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" {
+		return false
+	}
+	if r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != "" {
+		return false
+	}
+	return r.Header.Get("X-Beam-Tray") == "1"
+}
+
 func startLocalAPI(dir string, c *Config, ps *pluginSupervisor) {
 	mux := http.NewServeMux()
 	engineClient := &http.Client{Timeout: 600 * time.Millisecond}
@@ -36,7 +51,7 @@ func startLocalAPI(dir string, c *Config, ps *pluginSupervisor) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" {
+		if !isLocalTrayRequest(r) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -90,7 +105,7 @@ func startLocalAPI(dir string, c *Config, ps *pluginSupervisor) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" || r.Header.Get("X-Beam-Tray") != "1" {
+		if !isLocalTrayRequest(r) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -141,7 +156,7 @@ func startLocalAPI(dir string, c *Config, ps *pluginSupervisor) {
 	})
 
 	srv := &http.Server{
-		Addr:              "127.0.0.1:47809",
+		Addr:              localAPIAddr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
