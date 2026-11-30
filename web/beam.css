@@ -315,7 +315,7 @@ svg.spark { width: 100%; height: 40px; display: block; overflow: visible; }
 .sbar-tabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .sbar-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
-.session.fs .sbar { position: fixed; top: 10px; left: 50%; height: auto; width: auto; max-width: calc(100vw - 16px); padding: 5px; border-radius: 999px; border-bottom: 0;
+.session.fs .sbar { position: fixed; top: 10px; left: 50%; height: auto; width: min(1160px, calc(100vw - 24px)); max-width: calc(100vw - 16px); padding: 5px 8px; border-radius: 999px; border-bottom: 0;
   background: rgba(255, 255, 255, .075);
   -webkit-backdrop-filter: blur(28px) saturate(1.9) brightness(1.16);
   backdrop-filter: blur(28px) saturate(1.9) brightness(1.16);
@@ -325,8 +325,8 @@ svg.spark { width: 100%; height: 40px; display: block; overflow: visible; }
     0 20px 44px -16px rgba(0, 0, 0, .72);
   transform: translate(-50%, -150%); opacity: 0; pointer-events: none; transition: transform .28s cubic-bezier(.3, 1.25, .4, 1), opacity .18s ease; }
 .session.fs .sbar.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
-.session.fs .sbar-left { flex: 0 1 auto; }
-.session.fs .sbar-tabs { max-width: 45vw; }
+.session.fs .sbar-left { flex: 1 1 auto; }
+.session.fs .sbar-tabs { max-width: none; }
 
 .sbar .sep { width: 1px; height: 20px; background: var(--hairline); margin: 0 4px; flex-shrink: 0; }
 .sb { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 999px; border: 0; background: none; font-size: 13.5px; font-weight: 500; color: var(--label-2); white-space: nowrap; position: relative; flex-shrink: 0; transition: background .15s ease, color .15s ease; }
