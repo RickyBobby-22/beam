@@ -458,7 +458,7 @@
         } else if (useEngine(h)) {
             appName = "Beam Engine";
             sessKind = "engine";
-            q = new URLSearchParams({ fps: p.fps, bitrate: p.bitrate, beamSession: sid });
+            q = new URLSearchParams({ fps: p.fps, bitrate: p.bitrate, videoSize: p.res, beamSession: sid });
             frameUrl = `/d/${hostId}/engine/?` + q;
         } else {
             const app = (h.apps || []).find(a => a.app_id === p.app) || (h.apps || [])[0];

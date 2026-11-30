@@ -58,6 +58,8 @@ std::atomic<bool> g_running{true};
 std::atomic<int> g_wantMonitor{-1};
 std::atomic<uint32_t> g_wantFps{0};
 std::atomic<uint32_t> g_wantBitrateKbps{0};
+std::atomic<uint32_t> g_wantMaxW{0};
+std::atomic<uint32_t> g_wantMaxH{0};
 std::atomic<bool> g_reconfigEncoder{false};
 std::atomic<DWORD> g_ignoreClipSeq{0};
 std::string g_agentExe;
@@ -274,13 +276,20 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
                     g_wantMonitor.store(static_cast<int>(p[1]), std::memory_order_release);
                     return;
                 }
-                if (n == 7 && p[0] == 10) {
+                if ((n == 7 || n == 11) && p[0] == 10) {
                     uint16_t reqFps = 0;
                     uint32_t reqKbps = 0;
                     std::memcpy(&reqFps, p + 1, 2);
                     std::memcpy(&reqKbps, p + 3, 4);
                     if (reqFps >= 15 && reqFps <= 144) g_wantFps.store(reqFps, std::memory_order_release);
                     if (reqKbps >= 1000 && reqKbps <= 60000) g_wantBitrateKbps.store(reqKbps, std::memory_order_release);
+                    if (n == 11) {
+                        uint16_t maxW = 0, maxH = 0;
+                        std::memcpy(&maxW, p + 7, 2);
+                        std::memcpy(&maxH, p + 9, 2);
+                        g_wantMaxW.store(maxW, std::memory_order_release);
+                        g_wantMaxH.store(maxH, std::memory_order_release);
+                    }
                     g_reconfigEncoder.store(true, std::memory_order_release);
                     return;
                 }
@@ -325,6 +334,7 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
 }
 
 static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     beam::DxgiCapture cap;
     std::unique_ptr<beam::IVideoEncoder> enc;
@@ -380,15 +390,18 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
         if (g_reconfigEncoder.exchange(false, std::memory_order_acq_rel)) {
             uint32_t wf = g_wantFps.load(std::memory_order_acquire);
             uint32_t wb = g_wantBitrateKbps.load(std::memory_order_acquire);
+            uint32_t mw = g_wantMaxW.load(std::memory_order_acquire);
+            uint32_t mh = g_wantMaxH.load(std::memory_order_acquire);
             uint32_t nextFps = (wf >= 15 && wf <= 144) ? wf : curFps;
             uint32_t nextBps = (wb >= 1000 && wb <= 60000) ? (wb * 1000U) : curBitrateBps;
-            if (nextFps != curFps || nextBps != curBitrateBps) {
-                curFps = nextFps;
-                curBitrateBps = nextBps;
-                if (initEncoder()) {
-                    std::lock_guard<std::mutex> lk(g_sessMu);
-                    if (g_sess) g_sess->forceIdr.store(true, std::memory_order_release);
-                }
+            // Release encoder BEFORE resizing copyTex_ so NVENC unregisters the old texture cleanly.
+            enc.reset();
+            cap.setTargetBounds(mw, mh);
+            curFps = nextFps;
+            curBitrateBps = nextBps;
+            if (initEncoder()) {
+                std::lock_guard<std::mutex> lk(g_sessMu);
+                if (g_sess) g_sess->forceIdr.store(true, std::memory_order_release);
             }
         }
 

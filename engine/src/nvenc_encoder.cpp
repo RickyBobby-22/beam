@@ -110,7 +110,7 @@ bool NvencEncoder::init(ID3D11Device* device, ID3D11Texture2D* inputTex,
 
     NV_ENC_CONFIG cfg = presetCfg.presetCfg;
     cfg.version = NV_ENC_CONFIG_VER;
-    cfg.profileGUID = NV_ENC_H264_PROFILE_BASELINE_GUID;
+    cfg.profileGUID = NV_ENC_H264_PROFILE_HIGH_GUID;
     cfg.gopLength = NVENC_INFINITE_GOPLENGTH;
     cfg.frameIntervalP = 1; // zero B-frames
     cfg.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CBR;
@@ -126,6 +126,7 @@ bool NvencEncoder::init(ID3D11Device* device, ID3D11Texture2D* inputTex,
     cfg.encodeCodecConfig.h264Config.repeatSPSPPS = 1;
     cfg.encodeCodecConfig.h264Config.disableSPSPPS = 0;
     cfg.encodeCodecConfig.h264Config.maxNumRefFrames = 1;
+    cfg.encodeCodecConfig.h264Config.entropyCodingMode = NV_ENC_H264_ENTROPY_CODING_MODE_CABAC;
     cfg.encodeCodecConfig.h264Config.h264VUIParameters.bitstreamRestrictionFlag = 1;
 
     NV_ENC_INITIALIZE_PARAMS initParams{};

@@ -20,13 +20,22 @@ DxgiCapture::~DxgiCapture() {
     shutdown();
 }
 
+void DxgiCapture::releaseOutputTarget() {
+    if (vpOutView_) { vpOutView_->Release(); vpOutView_ = nullptr; }
+    if (vp_) { vp_->Release(); vp_ = nullptr; }
+    if (vpEnum_) { vpEnum_->Release(); vpEnum_ = nullptr; }
+    if (copyTex_) { copyTex_->Release(); copyTex_ = nullptr; }
+}
+
 void DxgiCapture::releaseDuplication() {
     if (dup_) { dup_->Release(); dup_ = nullptr; }
-    if (copyTex_) { copyTex_->Release(); copyTex_ = nullptr; }
+    releaseOutputTarget();
 }
 
 void DxgiCapture::shutdown() {
     releaseDuplication();
+    if (vidCtx_) { vidCtx_->Release(); vidCtx_ = nullptr; }
+    if (vidDev_) { vidDev_->Release(); vidDev_ = nullptr; }
     if (output1_) { output1_->Release(); output1_ = nullptr; }
     if (ctx_) { ctx_->Release(); ctx_ = nullptr; }
     if (dev_) { dev_->Release(); dev_ = nullptr; }
@@ -115,6 +124,8 @@ bool DxgiCapture::init(int monitorIndex, std::string& err) {
         mt->SetMultithreadProtected(TRUE);
         mt->Release();
     }
+    dev_->QueryInterface(__uuidof(ID3D11VideoDevice), reinterpret_cast<void**>(&vidDev_));
+    ctx_->QueryInterface(__uuidof(ID3D11VideoContext), reinterpret_cast<void**>(&vidCtx_));
 
     hr = chosenOutput->QueryInterface(__uuidof(IDXGIOutput1), reinterpret_cast<void**>(&output1_));
     chosenOutput->Release();
@@ -128,6 +139,77 @@ bool DxgiCapture::init(int monitorIndex, std::string& err) {
 
 bool DxgiCapture::switchMonitor(int monitorIndex, std::string& err) {
     return init(monitorIndex, err);
+}
+
+bool DxgiCapture::setTargetBounds(uint32_t maxW, uint32_t maxH) {
+    maxWidth_ = maxW;
+    maxHeight_ = maxH;
+    if (!dev_ || !srcWidth_ || !srcHeight_) return false;
+    uint32_t prevW = width_, prevH = height_;
+    if (!rebuildOutputTarget()) return false;
+    return width_ != prevW || height_ != prevH || !copyTex_;
+}
+
+bool DxgiCapture::rebuildOutputTarget() {
+    releaseOutputTarget();
+    uint32_t dstW = srcWidth_;
+    uint32_t dstH = srcHeight_;
+    if (maxWidth_ > 0 && maxHeight_ > 0 && (srcWidth_ > maxWidth_ || srcHeight_ > maxHeight_)) {
+        double sx = static_cast<double>(maxWidth_) / static_cast<double>(srcWidth_);
+        double sy = static_cast<double>(maxHeight_) / static_cast<double>(srcHeight_);
+        double s = sx < sy ? sx : sy;
+        dstW = static_cast<uint32_t>(srcWidth_ * s) & ~1U;
+        dstH = static_cast<uint32_t>(srcHeight_ * s) & ~1U;
+        if (dstW < 320) dstW = 320;
+        if (dstH < 180) dstH = 180;
+    }
+
+    auto makeTex = [&](uint32_t w, uint32_t h) -> bool {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = w;
+        td.Height = h;
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        return SUCCEEDED(dev_->CreateTexture2D(&td, nullptr, &copyTex_));
+    };
+
+    if ((dstW != srcWidth_ || dstH != srcHeight_) && vidDev_ && vidCtx_) {
+        if (makeTex(dstW, dstH)) {
+            D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd{};
+            cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+            cd.InputWidth = srcWidth_;
+            cd.InputHeight = srcHeight_;
+            cd.OutputWidth = dstW;
+            cd.OutputHeight = dstH;
+            cd.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+            if (SUCCEEDED(vidDev_->CreateVideoProcessorEnumerator(&cd, &vpEnum_)) &&
+                SUCCEEDED(vidDev_->CreateVideoProcessor(vpEnum_, 0, &vp_))) {
+                D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd{};
+                ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+                ovd.Texture2D.MipSlice = 0;
+                if (SUCCEEDED(vidDev_->CreateVideoProcessorOutputView(copyTex_, vpEnum_, &ovd, &vpOutView_))) {
+                    RECT srcRect{0, 0, static_cast<LONG>(srcWidth_), static_cast<LONG>(srcHeight_)};
+                    RECT dstRect{0, 0, static_cast<LONG>(dstW), static_cast<LONG>(dstH)};
+                    vidCtx_->VideoProcessorSetStreamSourceRect(vp_, 0, TRUE, &srcRect);
+                    vidCtx_->VideoProcessorSetStreamDestRect(vp_, 0, TRUE, &dstRect);
+                    vidCtx_->VideoProcessorSetOutputTargetRect(vp_, TRUE, &dstRect);
+                    width_ = dstW;
+                    height_ = dstH;
+                    return true;
+                }
+            }
+            releaseOutputTarget();
+        }
+    }
+
+    if (!makeTex(srcWidth_, srcHeight_)) return false;
+    width_ = srcWidth_;
+    height_ = srcHeight_;
+    return true;
 }
 
 bool DxgiCapture::initDuplication(std::string& err) {
@@ -147,20 +229,10 @@ bool DxgiCapture::initDuplication(std::string& err) {
 
     DXGI_OUTDUPL_DESC desc{};
     dup_->GetDesc(&desc);
-    width_ = desc.ModeDesc.Width;
-    height_ = desc.ModeDesc.Height;
+    srcWidth_ = desc.ModeDesc.Width;
+    srcHeight_ = desc.ModeDesc.Height;
 
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = width_;
-    td.Height = height_;
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    hr = dev_->CreateTexture2D(&td, nullptr, &copyTex_);
-    if (FAILED(hr)) {
+    if (!rebuildOutputTarget()) {
         err = "CreateTexture2D for GPU copy failed";
         return false;
     }
@@ -197,11 +269,36 @@ bool DxgiCapture::acquire(uint32_t timeoutMs, CapturedFrame& out, std::string& e
         return false;
     }
 
+    if (info.LastPresentTime.QuadPart == 0 && info.AccumulatedFrames == 0) {
+        res->Release();
+        dup_->ReleaseFrame();
+        out.texture = copyTex_;
+        out.captureUs = nowUs();
+        out.updated = false;
+        return true;
+    }
+
     ID3D11Texture2D* src = nullptr;
     hr = res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&src));
     res->Release();
     if (SUCCEEDED(hr) && src) {
-        ctx_->CopyResource(copyTex_, src);
+        if (vp_ && vpOutView_ && vidDev_ && vidCtx_) {
+            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd{};
+            ivd.FourCC = 0;
+            ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+            ivd.Texture2D.MipSlice = 0;
+            ivd.Texture2D.ArraySlice = 0;
+            ID3D11VideoProcessorInputView* inView = nullptr;
+            if (SUCCEEDED(vidDev_->CreateVideoProcessorInputView(src, vpEnum_, &ivd, &inView))) {
+                D3D11_VIDEO_PROCESSOR_STREAM stream{};
+                stream.Enable = TRUE;
+                stream.pInputSurface = inView;
+                vidCtx_->VideoProcessorBlt(vp_, vpOutView_, 0, 1, &stream);
+                inView->Release();
+            }
+        } else {
+            ctx_->CopyResource(copyTex_, src);
+        }
         src->Release();
         out.texture = copyTex_;
         out.captureUs = nowUs();

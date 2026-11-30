@@ -28,6 +28,7 @@ public:
 
     bool init(int monitorIndex, std::string& err);
     bool switchMonitor(int monitorIndex, std::string& err);
+    bool setTargetBounds(uint32_t maxW, uint32_t maxH);
     void shutdown();
 
     bool acquire(uint32_t timeoutMs, CapturedFrame& out, std::string& err);
@@ -42,14 +43,25 @@ public:
 
 private:
     bool initDuplication(std::string& err);
+    bool rebuildOutputTarget();
+    void releaseOutputTarget();
     void releaseDuplication();
 
     ID3D11Device* dev_ = nullptr;
     ID3D11DeviceContext* ctx_ = nullptr;
+    ID3D11VideoDevice* vidDev_ = nullptr;
+    ID3D11VideoContext* vidCtx_ = nullptr;
+    ID3D11VideoProcessorEnumerator* vpEnum_ = nullptr;
+    ID3D11VideoProcessor* vp_ = nullptr;
+    ID3D11VideoProcessorOutputView* vpOutView_ = nullptr;
     IDXGIOutput1* output1_ = nullptr;
     IDXGIOutputDuplication* dup_ = nullptr;
     ID3D11Texture2D* copyTex_ = nullptr;
     int monitorIndex_ = 0;
+    uint32_t srcWidth_ = 0;
+    uint32_t srcHeight_ = 0;
+    uint32_t maxWidth_ = 0;
+    uint32_t maxHeight_ = 0;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
 };

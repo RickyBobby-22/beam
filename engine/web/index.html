@@ -205,8 +205,18 @@
       dc.onopen = () => {
         const reqFps = Math.max(15, Math.min(144, parseInt(qs.get("fps") || "60", 10) || 60));
         const reqKbps = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
-        const b = new ArrayBuffer(7), dv = new DataView(b);
+        const vs = (qs.get("videoSize") || "native").toLowerCase();
+        const dpr = window.devicePixelRatio || 1;
+        let maxW = Math.round(window.innerWidth * dpr), maxH = Math.round(window.innerHeight * dpr);
+        if (vs === "720p") { maxW = 1280; maxH = 720; }
+        else if (vs === "1080p") { maxW = 1920; maxH = 1080; }
+        else if (vs === "1440p") { maxW = 2560; maxH = 1440; }
+        else if (vs === "4k") { maxW = 3840; maxH = 2160; }
+        maxW = Math.max(640, Math.min(3840, maxW));
+        maxH = Math.max(360, Math.min(2160, maxH));
+        const b = new ArrayBuffer(11), dv = new DataView(b);
         dv.setUint8(0, 10); dv.setUint16(1, reqFps, true); dv.setUint32(3, reqKbps, true);
+        dv.setUint16(7, maxW, true); dv.setUint16(9, maxH, true);
         dc.send(b);
       };
       pc.onconnectionstatechange = () => {
