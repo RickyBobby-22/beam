@@ -6,12 +6,13 @@
 <title>Beam Engine</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #07090f; color: #f5f7fc; font: 13px/1.4 "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; }
-  #v { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; cursor: default; }
+  html, body { margin: 0; height: 100%; background: #07090f; color: #f5f7fc; font: 13px/1.4 "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; user-select: none; }
+  #v { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; cursor: default; outline: none; }
   #hud { position: fixed; top: 12px; left: 12px; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
     padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.075);
     -webkit-backdrop-filter: blur(28px) saturate(1.9) brightness(1.16); backdrop-filter: blur(28px) saturate(1.9) brightness(1.16);
     box-shadow: inset 0 1px 0 rgba(255,255,255,.26), inset 0 0 0 1px rgba(255,255,255,.12), 0 16px 36px -14px rgba(0,0,0,.7); }
+  #hud[hidden] { display: none; }
   #hud span { color: rgba(215,224,242,.68); font-size: 12.5px; }
   #hud b { color: #f5f7fc; font-weight: 600; font-variant-numeric: tabular-nums; }
   button, select { border: 0; border-radius: 999px; padding: 6px 12px; font: 500 13px inherit; color: rgba(240,244,255,.86); background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.10); cursor: pointer; transition: background .15s ease, color .15s ease; }
@@ -20,10 +21,13 @@
   button.act { background: #f5f7fc; color: #090b10; font-weight: 600; box-shadow: 0 6px 16px -6px rgba(245,247,252,.35); }
   button.act:hover { background: #ffffff; color: #090b10; }
   button.on { background: #32d74b; color: #051b08; font-weight: 600; box-shadow: none; }
+  #unmute { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 999px; border: 0; background: #f5f7fc; color: #090b10; font-size: 14px; font-weight: 600; cursor: pointer; box-shadow: 0 10px 26px -8px rgba(0,0,0,.65); z-index: 12; }
+  #unmute[hidden] { display: none; }
 </style>
 </head>
 <body>
-<video id="v" autoplay playsinline></video>
+<video id="v" autoplay playsinline tabindex="0"></video>
+<button id="unmute" type="button" hidden>Click to enable audio</button>
 <div id="hud">
   <button id="btn-go" class="act">Connect</button>
   <span>Status: <b id="st-state">Idle</b></span>
@@ -38,9 +42,21 @@
 </div>
 <script>
 (() => {
+  "use strict";
   const $ = id => document.getElementById(id);
   const v = $("v");
-  let pc = null, dc = null, lastStats = null, muted = false;
+  const qs = new URLSearchParams(location.search);
+  const sessionId = qs.get("beamSession") || "";
+  const embedded = !!sessionId;
+  if (embedded) $("hud").hidden = true;
+
+  const post = (type, data = {}) => {
+    try { if (embedded && window.parent !== window) window.parent.postMessage({ beam: 1, sessionId, type, ...data }, location.origin); } catch {}
+  };
+
+  let pc = null, dc = null, muted = false, stopped = false, liveSent = false;
+  let lastRttMs = null, lastBytes = null, lastStatsAt = 0, lastDecTime = null, lastDecFrames = null;
+  let cachedMonitors = [], activeMonitor = 0;
   const apiBase = location.pathname.includes("/d/") ? location.pathname.replace(/\/engine\/?(index\.html)?$/, "/api/engine") : "/api";
 
   function sendBin(buf) { if (dc && dc.readyState === "open") dc.send(buf); }
@@ -66,7 +82,11 @@
     }
     sendBin(b);
   });
-  v.addEventListener("pointerdown", e => { v.focus(); if (v.muted && !muted) { v.muted = false; v.play().catch(()=>{}); } sendBin(new Uint8Array([3, e.button, 1]).buffer); });
+  v.addEventListener("pointerdown", e => {
+    v.focus();
+    if (v.muted && !muted) { v.muted = false; $("unmute").hidden = true; v.play().catch(() => {}); }
+    sendBin(new Uint8Array([3, e.button, 1]).buffer);
+  });
   v.addEventListener("pointerup", e => { sendBin(new Uint8Array([3, e.button, 0]).buffer); });
   v.addEventListener("contextmenu", e => e.preventDefault());
   v.addEventListener("wheel", e => {
@@ -77,6 +97,7 @@
     dv.setInt16(3, Math.max(-32768, Math.min(32767, Math.round(-e.deltaY))), true);
     sendBin(b);
   }, { passive: false });
+  $("unmute").onclick = () => { muted = false; v.muted = false; $("unmute").hidden = true; v.play().catch(() => {}); v.focus(); };
 
   const SC = {
     Escape:[1,0], Digit1:[2,0], Digit2:[3,0], Digit3:[4,0], Digit4:[5,0], Digit5:[6,0], Digit6:[7,0], Digit7:[8,0], Digit8:[9,0], Digit9:[10,0], Digit0:[11,0],
@@ -92,22 +113,21 @@
     End:[79,1], ArrowDown:[80,1], PageDown:[81,1], Insert:[82,1], Delete:[83,1], MetaLeft:[91,1], MetaRight:[92,1],
   };
   const heldKeys = new Set();
-  const sendKey = (e, down) => {
-    if (!dc || dc.readyState !== "open") return;
-    const m = SC[e.code]; if (!m) return;
-    e.preventDefault();
-    if (down) heldKeys.add(e.code); else heldKeys.delete(e.code);
+  const sendCode = (code, down) => {
+    const m = SC[code]; if (!m) return;
     const b = new ArrayBuffer(5), dv = new DataView(b);
     dv.setUint8(0, 5); dv.setUint16(1, m[0], true); dv.setUint8(3, down ? 1 : 0); dv.setUint8(4, m[1]);
     sendBin(b);
   };
+  const sendKey = (e, down) => {
+    if (!dc || dc.readyState !== "open") return;
+    if (!SC[e.code]) return;
+    e.preventDefault();
+    if (down) heldKeys.add(e.code); else heldKeys.delete(e.code);
+    sendCode(e.code, down);
+  };
   const releaseHeld = () => {
-    for (const code of [...heldKeys]) {
-      const m = SC[code]; if (!m) continue;
-      const b = new ArrayBuffer(5), dv = new DataView(b);
-      dv.setUint8(0, 5); dv.setUint16(1, m[0], true); dv.setUint8(3, 0); dv.setUint8(4, m[1]);
-      sendBin(b);
-    }
+    for (const code of [...heldKeys]) sendCode(code, false);
     heldKeys.clear();
   };
   window.addEventListener("keydown", e => sendKey(e, true));
@@ -115,10 +135,12 @@
   window.addEventListener("blur", releaseHeld);
   document.addEventListener("visibilitychange", () => { if (document.hidden) releaseHeld(); });
 
-  $("btn-lock").onclick = () => { if (document.pointerLockElement === v) document.exitPointerLock(); else v.requestPointerLock?.(); };
+  const lockMouse = () => { if (document.pointerLockElement === v) document.exitPointerLock(); else v.requestPointerLock?.(); };
+  $("btn-lock").onclick = lockMouse;
   document.addEventListener("pointerlockchange", () => $("btn-lock").classList.toggle("on", document.pointerLockElement === v));
   $("btn-mute").onclick = () => { muted = !muted; v.muted = muted; $("btn-mute").textContent = muted ? "Audio: Off" : "Audio: On"; };
-  $("btn-clip").onclick = async () => {
+
+  async function sendClipboard() {
     try {
       const txt = await navigator.clipboard.readText();
       if (!txt) return;
@@ -126,71 +148,160 @@
       const b = new Uint8Array(1 + enc.length); b[0] = 8; b.set(enc, 1);
       sendBin(b.buffer);
     } catch (e) { console.warn("clipboard read failed:", e); }
-  };
-  $("sel-mon").onchange = () => sendBin(new Uint8Array([9, Number($("sel-mon").value)]).buffer);
+  }
+  $("btn-clip").onclick = sendClipboard;
+  const switchMonitor = idx => { activeMonitor = Number(idx) || 0; sendBin(new Uint8Array([9, activeMonitor]).buffer); };
+  $("sel-mon").onchange = () => switchMonitor($("sel-mon").value);
 
   async function refreshMonitors() {
     try {
       const st = await (await fetch(`${apiBase}/stats`, { credentials: "include" })).json();
       if (st.encoder) $("st-enc").textContent = `${st.encoder} (${(st.encodeUs / 1000).toFixed(1)} ms)`;
-      if (Array.isArray(st.monitors) && st.monitors.length > 1) {
+      if (Array.isArray(st.monitors)) {
+        cachedMonitors = st.monitors;
+        activeMonitor = Number(st.monitor) || 0;
+      }
+      if (cachedMonitors.length > 1) {
         const sel = $("sel-mon"); sel.style.display = "inline-block";
-        sel.replaceChildren(...st.monitors.map(m => {
+        sel.replaceChildren(...cachedMonitors.map(m => {
           const opt = document.createElement("option");
           opt.value = String(Number(m.index) || 0);
           opt.textContent = `Display ${(Number(m.index) || 0) + 1} (${Number(m.width) || 0}×${Number(m.height) || 0})`;
-          if (m.index === st.monitor) opt.selected = true;
+          if (m.index === activeMonitor) opt.selected = true;
           return opt;
         }));
       }
     } catch {}
   }
 
+  async function fetchIceServers() {
+    try {
+      const r = await fetch(`${apiBase}/ice`, { credentials: "include" });
+      if (r.ok) {
+        const j = await r.json();
+        if (Array.isArray(j.iceServers) && j.iceServers.length) return j.iceServers;
+      }
+    } catch {}
+    return [{ urls: "stun:stun.cloudflare.com:3478" }];
+  }
+
   async function connect() {
     if (pc) { pc.close(); pc = null; }
+    stopped = false; liveSent = false;
     $("st-state").textContent = "Connecting…";
-    pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] });
-    const vtx = pc.addTransceiver("video", { direction: "recvonly" });
-    if (vtx.setCodecPreferences && RTCRtpReceiver.getCapabilities) {
-      const h264 = (RTCRtpReceiver.getCapabilities("video")?.codecs || []).filter(c => c.mimeType.toLowerCase() === "video/h264");
-      if (h264.length) vtx.setCodecPreferences(h264);
-    }
-    pc.addTransceiver("audio", { direction: "recvonly" });
-    dc = pc.createDataChannel("input", { ordered: true });
-    dc.binaryType = "arraybuffer";
-    pc.onconnectionstatechange = () => { $("st-state").textContent = pc.connectionState; if (pc.connectionState === "connected") refreshMonitors(); };
-    dc.onmessage = ev => {
-      const dv = new DataView(ev.data);
-      const t = dv.getUint8(0);
-      if (t === 6 && ev.data.byteLength === 9) {
-        const sentUs = Number(dv.getBigUint64(1, true));
-        $("st-rtt").textContent = ((performance.now() * 1000 - sentUs) / 1000).toFixed(1) + " ms";
-      } else if (t === 7 && ev.data.byteLength === 13) {
-        $("st-enc").textContent = (dv.getUint32(1, true) / 1000).toFixed(2) + " ms";
-      } else if (t === 8 && ev.data.byteLength > 1) {
-        const txt = new TextDecoder().decode(new Uint8Array(ev.data, 1));
-        navigator.clipboard?.writeText?.(txt).catch(() => {});
+    post("app-ready");
+    post("app", { appName: "Beam Engine" });
+    try {
+      const iceServers = await fetchIceServers();
+      pc = new RTCPeerConnection({ iceServers });
+      const vtx = pc.addTransceiver("video", { direction: "recvonly" });
+      if (vtx.setCodecPreferences && RTCRtpReceiver.getCapabilities) {
+        const h264 = (RTCRtpReceiver.getCapabilities("video")?.codecs || []).filter(c => c.mimeType.toLowerCase() === "video/h264");
+        if (h264.length) vtx.setCodecPreferences(h264);
       }
-    };
-    const mediaStream = new MediaStream();
-    v.srcObject = mediaStream;
-    pc.ontrack = ev => {
-      mediaStream.addTrack(ev.track);
-      if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0;
-      if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 0;
-      v.muted = muted;
-      v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
-    };
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await new Promise(resolve => {
-      if (pc.iceGatheringState === "complete") return resolve();
-      pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") resolve(); });
-      setTimeout(resolve, 600);
+      pc.addTransceiver("audio", { direction: "recvonly" });
+      dc = pc.createDataChannel("input", { ordered: true });
+      dc.binaryType = "arraybuffer";
+      pc.onconnectionstatechange = () => {
+        const st = pc ? pc.connectionState : "closed";
+        $("st-state").textContent = st;
+        if (st === "connected") { post("connected"); refreshMonitors(); }
+        else if ((st === "failed" || st === "disconnected" || st === "closed") && !stopped) {
+          releaseHeld();
+          if (st === "failed") post("ended", { graceful: false, message: "WebRTC connection failed." });
+        }
+      };
+      dc.onmessage = ev => {
+        const dv = new DataView(ev.data);
+        const t = dv.getUint8(0);
+        if (t === 6 && ev.data.byteLength === 9) {
+          const sentUs = Number(dv.getBigUint64(1, true));
+          lastRttMs = (performance.now() * 1000 - sentUs) / 1000;
+          $("st-rtt").textContent = lastRttMs.toFixed(1) + " ms";
+        } else if (t === 7 && ev.data.byteLength === 13) {
+          $("st-enc").textContent = (dv.getUint32(1, true) / 1000).toFixed(2) + " ms";
+        } else if (t === 8 && ev.data.byteLength > 1) {
+          const txt = new TextDecoder().decode(new Uint8Array(ev.data, 1));
+          navigator.clipboard?.writeText?.(txt).catch(() => {});
+        }
+      };
+      const mediaStream = new MediaStream();
+      v.srcObject = mediaStream;
+      v.onplaying = () => {
+        if (!liveSent) { liveSent = true; post("video"); v.focus(); }
+      };
+      pc.ontrack = ev => {
+        mediaStream.addTrack(ev.track);
+        if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0;
+        if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+        v.muted = muted;
+        v.play().catch(() => { v.muted = true; $("unmute").hidden = false; v.play().catch(() => {}); });
+      };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await new Promise(resolve => {
+        if (pc.iceGatheringState === "complete") return resolve();
+        pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") resolve(); });
+        setTimeout(resolve, 2500);
+      });
+      const res = await fetch(`${apiBase}/offer`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/sdp" }, body: pc.localDescription.sdp });
+      if (!res.ok) {
+        const msg = `Beam Engine returned HTTP ${res.status}`;
+        $("st-state").textContent = "Error " + res.status;
+        post("log", { line: msg, level: "fatal" });
+        return;
+      }
+      await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
+      post("connected");
+    } catch (e) {
+      $("st-state").textContent = "Error";
+      post("log", { line: String(e?.message || e), level: "fatal" });
+    }
+  }
+
+  async function collectStats() {
+    const out = { rttMs: lastRttMs, fps: null, mbps: null, decodeMs: null, framesDecoded: null, framesDropped: null, codec: "H.264", width: v.videoWidth || null, height: v.videoHeight || null, route: null, protocol: null, transport: "webrtc" };
+    if (!pc) return out;
+    const rep = await pc.getStats();
+    let activePairId = null;
+    const locals = new Map(), remotes = new Map(), codecs = new Map();
+    rep.forEach(s => {
+      if (s.type === "codec") codecs.set(s.id, s);
+      if (s.type === "local-candidate") locals.set(s.id, s);
+      if (s.type === "remote-candidate") remotes.set(s.id, s);
+      if (s.type === "transport" && s.selectedCandidatePairId) activePairId = s.selectedCandidatePairId;
+      if (s.type === "inbound-rtp" && s.kind === "video") {
+        const now = performance.now();
+        if (s.framesPerSecond != null) out.fps = s.framesPerSecond;
+        if (s.framesDecoded != null) out.framesDecoded = s.framesDecoded;
+        if (s.framesDropped != null) out.framesDropped = s.framesDropped;
+        if (s.frameWidth) out.width = s.frameWidth;
+        if (s.frameHeight) out.height = s.frameHeight;
+        if (lastBytes != null && now > lastStatsAt) {
+          out.mbps = (s.bytesReceived - lastBytes) * 8 / ((now - lastStatsAt) / 1000) / 1e6;
+        }
+        lastBytes = s.bytesReceived; lastStatsAt = now;
+        if (s.totalDecodeTime != null && s.framesDecoded != null) {
+          if (lastDecTime != null && s.framesDecoded > lastDecFrames) {
+            out.decodeMs = (s.totalDecodeTime - lastDecTime) / (s.framesDecoded - lastDecFrames) * 1000;
+          }
+          lastDecTime = s.totalDecodeTime; lastDecFrames = s.framesDecoded;
+        }
+        const c = codecs.get(s.codecId);
+        if (c && c.mimeType) out.codec = c.mimeType.replace(/^video\//i, "").toUpperCase();
+      }
     });
-    const res = await fetch(`${apiBase}/offer`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/sdp" }, body: pc.localDescription.sdp });
-    if (!res.ok) { $("st-state").textContent = "Error " + res.status; return; }
-    await pc.setRemoteDescription({ type: "answer", sdp: await res.text() });
+    rep.forEach(s => {
+      if (s.type === "candidate-pair" && (s.id === activePairId || s.nominated || s.state === "succeeded")) {
+        if (out.rttMs == null && s.currentRoundTripTime != null) out.rttMs = s.currentRoundTripTime * 1000;
+        const lc = locals.get(s.localCandidateId), rc = remotes.get(s.remoteCandidateId);
+        if (lc || rc) {
+          out.route = (lc?.candidateType === "relay" || rc?.candidateType === "relay") ? "relay" : "direct";
+          out.protocol = String(lc?.protocol || rc?.protocol || "UDP").toUpperCase();
+        }
+      }
+    });
+    return out;
   }
 
   setInterval(async () => {
@@ -199,22 +310,49 @@
       dv.setUint8(0, 6); dv.setBigUint64(1, BigInt(Math.round(performance.now() * 1000)), true);
       dc.send(b);
     }
-    if (!pc) return;
-    const rep = await pc.getStats();
-    rep.forEach(s => {
-      if (s.type === "inbound-rtp" && s.kind === "video") {
-        const now = performance.now();
-        if (s.framesPerSecond != null) $("st-fps").textContent = Math.round(s.framesPerSecond);
-        if (lastStats) {
-          const dt = (now - lastStats.t) / 1000;
-          if (dt > 0) $("st-br").textContent = ((s.bytesReceived - lastStats.b) * 8 / dt / 1e6).toFixed(1) + " Mbps";
-        }
-        lastStats = { t: now, b: s.bytesReceived };
-      }
-    });
+    if (!embedded && pc) {
+      const st = await collectStats();
+      if (st.fps != null) $("st-fps").textContent = Math.round(st.fps);
+      if (st.mbps != null) $("st-br").textContent = st.mbps.toFixed(1) + " Mbps";
+    }
   }, 1000);
 
+  window.beamBridge = {
+    stats: collectStats,
+    snapshot() {
+      if (!v.videoWidth || !v.videoHeight) return null;
+      try {
+        const w = Math.min(640, v.videoWidth), h = Math.round(w * v.videoHeight / v.videoWidth);
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        c.getContext("2d").drawImage(v, 0, 0, w, h);
+        return c.toDataURL("image/jpeg", 0.78);
+      } catch { return null; }
+    },
+    sendCombo(keys) {
+      if (!Array.isArray(keys)) return;
+      for (const [code] of keys) sendCode(code, true);
+      setTimeout(() => { for (let i = keys.length - 1; i >= 0; i--) sendCode(keys[i][0], false); }, 45);
+    },
+    lockMouse,
+    sendClipboard,
+    switchMonitor,
+    monitors: () => ({ monitors: cachedMonitors, active: activeMonitor }),
+    hasClipboard: () => false,
+    toggleClipboard: () => false,
+    clipboardOpen: () => false,
+    clipboardSync: () => "",
+    focus: () => v.focus(),
+    async stop() {
+      stopped = true;
+      releaseHeld();
+      try { dc && dc.close(); } catch {}
+      try { pc && pc.close(); } catch {}
+      dc = null; pc = null; v.srcObject = null;
+    },
+  };
+
   $("btn-go").onclick = connect;
+  if (embedded) connect();
 })();
 </script>
 </body>

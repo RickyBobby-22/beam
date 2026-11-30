@@ -89,7 +89,10 @@
         if (!h.confirmed || !h.online) return;
         await refreshState(h);
         if (!isPs5(h) && !isShell(h)) {
-            try { if (!h.apps && h.hostId) h.apps = (await (await devApi(h, "/apps", { query: { host_id: h.hostId } })).json()).apps; } catch { }
+            await Promise.all([
+                (async () => { try { if (!h.apps && h.hostId) h.apps = (await (await devApi(h, "/apps", { query: { host_id: h.hostId } })).json()).apps; } catch { } })(),
+                (async () => { try { h.engine = await (await devApi(h, "/engine/stats", { timeout: 2500 })).json(); } catch { h.engine = null; } })(),
+            ]);
         }
         try { h.activity = (await (await api(`/api/beam/devices/${h.id}/activity`)).json()).activity; } catch { }
         if (view === "host" && selected === h.id && document.activeElement?.id !== "rename-in") renderHost();
@@ -268,6 +271,7 @@
         if (isShell(h)) return `<button class="${cls}" type="button" data-connect="${h.id}" ${h.state === "chk" ? "disabled" : ""}>${ic("cpu")}${big ? "Open terminal" : "Terminal"}</button>`;
         return `<button class="${cls}" type="button" data-connect="${h.id}" ${h.state === "chk" ? "disabled" : ""}>${ic("play")}Connect</button>`;
     }
+    const useEngine = h => !isPs5(h) && !isShell(h) && !!h.engine && prefs(h.id).engine !== "moonlight";
     function renderHost() {
         const h = hosts.get(selected);
         if (!h) { renderEmpty(); return; }
@@ -278,6 +282,7 @@
         $("crumb").innerHTML = `${esc(groupOf(h))} / <b>${esc(nameOf(h))}</b>`;
         const links = (c.links || []).map(l => `<a class="btn" href="${esc(l.url)}" target="_blank" rel="noopener">${ic("arrow-square-out")}${esc(l.label)}</a>`).join("");
         const off = h.state === "bad" || h.state === "pending";
+        const engSummary = h.engine ? `Beam Engine · ${esc(h.engine.encoder || "H.264")}${h.engine.encodeUs ? ` (${(h.engine.encodeUs / 1000).toFixed(1)} ms)` : ""}` : null;
         $("view-host").innerHTML = `
         <div style="display:flex;flex-direction:column;gap:16px">
         <div class="hero panel">
@@ -290,9 +295,9 @@
             <dl class="facts">
               <dt>Connection</dt><dd>${h.online ? (isPs5(h) ? "PS5 bridge connected" : "Beam agent connected") + (h.agentVersion ? ` (v${esc(h.agentVersion)})` : "") : h.lastSeen ? "Agent last seen " + esc(ago(h.lastSeen)) : "Agent never connected"}</dd>
               <dt>Last session</dt><dd>${last ? `${esc(ago(last.ended))} · ${dur(last.ended - last.started)}` : "None yet"}</dd>
-              <dt>${isShell(h) ? "Mode" : "Video"}</dt><dd>${isShell(h) ? "Linux PTY · WebSocket" : isPs5(h) ? "H.264 · Opus (Remote Play)" : esc(codecs(d) || "…")}</dd>
+              <dt>${isShell(h) ? "Mode" : engSummary ? "Engine" : "Video"}</dt><dd>${isShell(h) ? "Linux PTY · WebSocket" : isPs5(h) ? "H.264 · Opus (Remote Play)" : engSummary || esc(codecs(d) || "…")}</dd>
             </dl>
-            ${apps.length ? `<div class="apps"><span class="lb">Open</span><div class="chips">
+            ${apps.length && !useEngine(h) ? `<div class="apps"><span class="lb">Open</span><div class="chips">
               ${apps.map(a => `<button class="chip" type="button" data-app="${esc(a.app_id)}" aria-pressed="${appSel && appSel.app_id === a.app_id}">${ic(/desktop/i.test(a.title) ? "monitor" : "game-controller")}${esc(a.title)}</button>`).join("")}
             </div></div>` : ""}
             <div class="cta">
@@ -303,7 +308,7 @@
                 <span class="more-menu glass" id="more-menu" role="menu">
                   <button class="mi" type="button" data-refresh="${h.id}">Check again</button>
                   ${h.online && latestAgentVersion && h.agentVersion && h.agentVersion !== latestAgentVersion ? `<button class="mi" type="button" data-update-agent="${h.id}">Update agent (to v${esc(latestAgentVersion)})</button>` : ""}
-                  ${!isPs5(h) && !isShell(h) ? `<a class="mi" href="/d/${h.id}/engine/" target="_blank" rel="noopener">Open Beam Engine (beta)</a>` : ""}
+                  ${!isPs5(h) && !isShell(h) && h.online ? `<button class="mi" type="button" data-plugin-engine="${h.id}" data-enable="${h.engine ? "0" : "1"}">${h.engine ? "Disable Beam Engine" : "Enable Beam Engine"}</button>` : ""}
                   ${isPs5(h) && (h.state === "ok" || h.state === "warn") ? `<button class="mi" type="button" data-ps5-sleep="${h.id}">Put in Rest Mode</button>` : ""}
                   <button class="mi" type="button" data-rename="${h.id}">Rename</button>
                   <button class="mi danger" type="button" data-remove="${h.id}">Remove from Beam</button>
@@ -320,6 +325,7 @@
               seg("Frame rate", "ps5Fps", [["30", "30"], ["60", "60"]], { ps5Fps: p.ps5Fps || "60" }) +
               seg("Quality", "ps5Bitrate", [["10000", "10 Mbps"], ["15000", "15 Mbps"], ["30000", "30 Mbps"]], { ps5Bitrate: p.ps5Bitrate || "15000" })
             ) : (
+              (h.engine ? seg("Engine", "engine", [["auto", "Beam Engine"], ["moonlight", "Moonlight"]], { engine: p.engine || "auto" }) : "") +
               seg("Resolution", "res", [["native", "This screen"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]], p) +
               seg("Frame rate", "fps", [["30", "30"], ["60", "60"], ["120", "120"]], p) +
               seg("Quality", "bitrate", [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]], p)
@@ -441,25 +447,33 @@
         if (h.state === "bad" || h.state === "pending" || h.state === "chk") return;
         const p = prefs(hostId);
         const sid = "s" + (++sidN) + "-" + Date.now().toString(36);
-        let q, appId = null, appName = "PlayStation 5";
+        let q, appId = null, appName = "PlayStation 5", frameUrl = null, sessKind = h.kind || "pc";
         if (isPs5(h)) {
             q = new URLSearchParams({ videoSize: p.ps5Res || "1080p", fps: p.ps5Fps || "60", bitrate: p.ps5Bitrate || "15000", beamSession: sid });
+            frameUrl = `/d/${hostId}/stream.html?` + q;
         } else if (isShell(h)) {
             appName = "Terminal";
             q = new URLSearchParams({ beamSession: sid });
+            frameUrl = `/d/${hostId}/stream.html?` + q;
+        } else if (useEngine(h)) {
+            appName = "Beam Engine";
+            sessKind = "engine";
+            q = new URLSearchParams({ beamSession: sid });
+            frameUrl = `/d/${hostId}/engine/?` + q;
         } else {
             const app = (h.apps || []).find(a => a.app_id === p.app) || (h.apps || [])[0];
             if (!app) { toast("Still loading this computer's apps. Try again in a moment."); loadDetail(h); return; }
             appId = app.app_id; appName = app.title;
             q = new URLSearchParams({ hostId: h.hostId, appId: app.app_id, fps: p.fps, videoSize: p.res, bitrate: p.bitrate, dataTransport: "webrtc", beamSession: sid });
+            frameUrl = `/d/${hostId}/stream.html?` + q;
         }
         const frame = document.createElement("iframe");
         frame.title = `${nameOf(h)} remote stream`;
         frame.allow = "clipboard-read; clipboard-write; autoplay; gamepad; keyboard-map";
         frame.dataset.sid = sid;
-        const s = { sid, hostId, kind: h.kind || "pc", appId, appName, frame, phase: "connecting", started: Date.now(), samples: [], lastStats: null, log: [], loads: 0, step: 0 };
+        const s = { sid, hostId, kind: sessKind, appId, appName, frame, phase: "connecting", started: Date.now(), samples: [], lastStats: null, log: [], loads: 0, step: 0 };
         frame.addEventListener("load", () => onFrameLoad(s));
-        frame.src = `/d/${hostId}/stream.html?` + q;
+        frame.src = frameUrl;
         sessions.push(s);
         $("frames").appendChild(frame);
         showSession(sid);
@@ -470,7 +484,7 @@
         let path = "";
         try { path = s.frame.contentWindow.location.pathname; } catch { }
         // Moonlight leaves the stream page when the stream ends (it navigates the frame back to its home page).
-        if (s.loads > 1 || !/stream\.html$/.test(path)) endSession(s, "ended");
+        if (s.loads > 1 || !/(stream\.html|\/engine\/?)$/.test(path)) endSession(s, "ended");
     }
     function bridge(s) { try { return s.frame.contentWindow.beamBridge || null; } catch { return null; } }
     function stepTexts(s) {
@@ -514,7 +528,7 @@
                 break;
             case "ended":
                 if (!d.graceful) { s.phase = "error"; s.error = d.message || "The stream closed unexpectedly."; }
-                else if (s.kind === "ps5" || s.kind === "shell") { endSession(s, "ended"); return; }
+                else if (s.kind === "ps5" || s.kind === "shell" || s.kind === "engine") { endSession(s, "ended"); return; }
                 break;
         }
         paintConnecting(s); renderTabs();
@@ -630,6 +644,17 @@
         } else if (s && s.kind === "shell") {
             $("sb-keys").querySelector(".lbl").textContent = "Terminal";
             $("keys-menu").innerHTML = KEYS_SHELL.map(([lbl, kbd, act]) => `<button class="mi" type="button" role="menuitem" data-key-a="${act}">${lbl}${kbd ? `<kbd>${kbd}</kbd>` : ""}</button>`).join("");
+        } else if (s && s.kind === "engine") {
+            const h = hosts.get(s.hostId);
+            const mons = h?.engine?.monitors || [];
+            const monHtml = mons.length > 1
+                ? `<div class="msep"></div>` + mons.map(m => `<button class="mi" type="button" role="menuitem" data-switch-mon="${Number(m.index) || 0}">Display ${(Number(m.index) || 0) + 1}<kbd>${Number(m.width) || 0}×${Number(m.height) || 0}</kbd></button>`).join("")
+                : "";
+            $("sb-keys").querySelector(".lbl").textContent = "Keys";
+            $("keys-menu").innerHTML = KEYS.slice(0, 5).map((k, i) => `<button class="mi" type="button" role="menuitem" data-key-i="${i}">${k[0]}<kbd>${k[1]}</kbd></button>`).join("") +
+                `<div class="msep"></div>
+                 <button class="mi" type="button" role="menuitem" data-key-a="lockMouse">Pointer Lock</button>
+                 <button class="mi" type="button" role="menuitem" data-key-a="sendClipboard">Send clipboard to host</button>` + monHtml;
         } else {
             $("sb-keys").querySelector(".lbl").textContent = "Keys";
             $("keys-menu").innerHTML = KEYS.map((k, i) => `<button class="mi" type="button" role="menuitem" data-key-i="${i}">${k[0]}<kbd>${k[1]}</kbd></button>`).join("") +
@@ -646,6 +671,7 @@
         if (!b) return;
         focusFrame(s);
         if (t.dataset.keyI != null) b.sendCombo(KEYS[+t.dataset.keyI][2]);
+        else if (t.dataset.switchMon != null) b.switchMonitor?.(Number(t.dataset.switchMon));
         else if (t.dataset.keyA) b[t.dataset.keyA]?.();
     });
     function closeMenus() {
@@ -902,6 +928,16 @@
             api(`/api/beam/devices/${ua.dataset.updateAgent}/update`, { method: "POST" })
                 .then(() => { toast("Update sent — agent will restart shortly"); setTimeout(loadHosts, 5000); })
                 .catch(err => toast("Update failed: " + err.message));
+            return;
+        }
+        const pe = t.closest("[data-plugin-engine]");
+        if (pe) {
+            closeMenus();
+            const en = pe.dataset.enable === "1";
+            const id = pe.dataset.pluginEngine;
+            api(`/api/beam/devices/${id}/plugin`, { method: "POST", json: { name: "engine", enabled: en } })
+                .then(() => { toast(en ? "Starting Beam Engine…" : "Stopping Beam Engine…"); setTimeout(() => { const h = hosts.get(id); if (h) loadDetail(h); }, 4000); })
+                .catch(err => toast("Plugin update failed: " + err.message));
             return;
         }
         const rm = t.closest("[data-remove]"); if (rm) { removeHost(rm.dataset.remove, rm); return; }

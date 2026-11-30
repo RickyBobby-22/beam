@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.4.0"
+const version = "0.4.1"
 
 type Config struct {
 	BeamURL     string   `json:"beamUrl"`
@@ -974,10 +974,13 @@ func handleReq(c *Config, v *verifier, w *wsConn, m inMsg) {
 	}
 	defer resp.Body.Close()
 	hdr := map[string]string{}
-	for _, k := range []string{"Content-Type", "Location", "Link", "ETag"} {
+	for _, k := range []string{"Content-Type", "Location", "ETag"} {
 		if val := resp.Header.Get(k); val != "" {
 			hdr[strings.ToLower(k)] = val
 		}
+	}
+	if links := resp.Header.Values("Link"); len(links) > 0 {
+		hdr["link"] = strings.Join(links, ", ")
 	}
 	w.send(map[string]any{"t": "res", "id": m.ID, "status": resp.StatusCode, "headers": hdr})
 	buf := make([]byte, 32<<10)

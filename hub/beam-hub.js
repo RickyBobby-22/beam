@@ -17,7 +17,7 @@ const CFG = {
     moonlightDir: env("BEAM_MOONLIGHT_STATIC", path.join(__dirname, "moonlight-static")),
     ps5Dir: env("BEAM_PS5_STATIC", path.join(__dirname, "ps5-static")),
     shellDir: env("BEAM_SHELL_STATIC", path.join(__dirname, "shell-static")),
-    engineDir: env("BEAM_ENGINE_STATIC", path.join(__dirname, "..", "engine", "web")),
+    engineDir: env("BEAM_ENGINE_STATIC", env("BEAM_ENGINE_WEB", path.join(__dirname, "..", "engine", "web"))),
     filesDir: env("BEAM_FILES", path.join(__dirname, "files")), // agent exe etc. for the installer
     publicUrl: env("BEAM_PUBLIC_URL", "http://127.0.0.1:8183"),
     accessTeam: env("BEAM_ACCESS_TEAM", ""),       // e.g. "myteam" -> myteam.cloudflareaccess.com
@@ -244,7 +244,7 @@ function userPrefs(email) {
 }
 
 // ---------------- setup scripts & binary manifest ----------------
-const AGENT_VERSION = "0.4.0";
+const AGENT_VERSION = "0.4.1";
 const shaCache = new Map();
 function fileSha256(name, fallback) {
     try {
@@ -449,6 +449,10 @@ async function handle(req, res) {
         if (!d.confirmed) return json(res, 403, { error: "Confirm this computer in Beam first." });
         const rest = m[2] || "/";
         if (rest === "/config.js") return send(res, 200, `window.__CONFIG_JS__ = ${JSON.stringify({ path_prefix: `/d/${d.id}` })}`, "text/javascript; charset=utf-8");
+        if (rest === "/api/engine/ice" && req.method === "GET") {
+            try { return json(res, 200, { iceServers: await iceServers() }); }
+            catch { return json(res, 200, { iceServers: [{ urls: ["stun:stun.cloudflare.com:3478"] }] }); }
+        }
         if (!rest.startsWith("/api/")) {
             // Static stream pages and assets, from Beam's pinned copy (never from the device).
             const rel = rest === "/" ? "index.html" : rest.slice(1);
@@ -474,6 +478,7 @@ async function handle(req, res) {
                 const out = { ...SEC_HEADERS, "Content-Type": PROXY_RES_TYPES.test(type) ? type : "application/octet-stream" };
                 if (head.headers.location) out.Location = String(head.headers.location).startsWith(`/d/${d.id}/`) ? head.headers.location : `/d/${d.id}/api/invalid`;
                 if (head.headers.etag) out.ETag = String(head.headers.etag);
+                if (head.headers.link && rest.startsWith("/api/host/stream/")) out.Link = String(head.headers.link);
                 res.writeHead(status, out); headSent = true; if (res.flushHeaders) res.flushHeaders();
             },
             chunk => { if (headSent && !res.writableEnded) res.write(chunk); },
