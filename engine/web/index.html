@@ -116,7 +116,12 @@
     const ny = Math.max(0, Math.min(1, (e.clientY - oy) / rh));
     return [Math.round(nx * 65535), Math.round(ny * 65535)];
   }
+  let lastTopEdge = 0;
   v.addEventListener("pointermove", e => {
+    if (!document.pointerLockElement && e.clientY <= 8) {
+      const now = performance.now();
+      if (now - lastTopEdge > 400) { lastTopEdge = now; post("top-edge"); }
+    }
     const b = new ArrayBuffer(5), dv = new DataView(b);
     if (document.pointerLockElement === v) {
       dv.setUint8(0, 2);
