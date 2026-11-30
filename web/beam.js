@@ -662,15 +662,16 @@
         const h = hosts.get(s.hostId);
         const bm = bridge(s)?.monitors?.();
         const mons = (s.monitors && s.monitors.length) ? s.monitors : (bm?.monitors?.length ? bm.monitors : (h?.engine?.monitors || []));
-        if (mons.length <= 1) { wrap.hidden = true; return; }
         const active = s.activeMonitor != null ? s.activeMonitor : (bm?.active != null ? bm.active : (Number(h?.engine?.monitor) || 0));
         wrap.hidden = false;
         $("sb-mon-lbl").textContent = `Display ${active + 1}`;
-        $("mon-menu").innerHTML = mons.map(m => {
-            const idx = Number(m.index) || 0;
-            const on = idx === active;
-            return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-switch-mon="${idx}">${on ? "● " : ""}Display ${idx + 1}<kbd>${Number(m.width) || 0}×${Number(m.height) || 0}</kbd></button>`;
-        }).join("");
+        $("mon-menu").innerHTML = `<div class="mhd">Displays</div>` + (mons.length
+            ? mons.map(m => {
+                const idx = Number(m.index) || 0;
+                const on = idx === active;
+                return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-switch-mon="${idx}">${on ? "● " : ""}Display ${idx + 1}<kbd>${Number(m.width) || 0}×${Number(m.height) || 0}</kbd></button>`;
+            }).join("")
+            : `<div class="mhd" style="text-transform:none;font-weight:400">Detecting displays…</div>`);
     }
     function renderQualMenu(s) {
         const wrap = $("sb-qual-wrap");
@@ -749,7 +750,14 @@
     $("sb-mon").onclick = () => {
         const o = !$("mon-menu").classList.contains("open");
         closeMenus();
-        if (o) { showBar(); renderMonMenu(cur()); $("mon-menu").classList.add("open"); $("sb-mon").setAttribute("aria-expanded", "true"); }
+        if (o) {
+            showBar();
+            const s = cur();
+            bridge(s)?.refreshMonitors?.();
+            renderMonMenu(s);
+            $("mon-menu").classList.add("open");
+            $("sb-mon").setAttribute("aria-expanded", "true");
+        }
     };
     $("sb-qual").onclick = () => {
         const o = !$("qual-menu").classList.contains("open");
