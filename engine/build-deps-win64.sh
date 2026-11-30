@@ -18,6 +18,7 @@ if [ ! -f "$DEPS/mbedtls-win64-install/lib/libmbedtls.a" ]; then
   cmake -S "$DEPS/mbedtls" -B "$DEPS/build-mbedtls-win64" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DMBEDTLS_FATAL_WARNINGS=OFF \
     -DENABLE_TESTING=OFF \
     -DENABLE_PROGRAMS=OFF \
     -DCMAKE_INSTALL_PREFIX="$DEPS/mbedtls-win64-install"
