@@ -256,8 +256,8 @@
       pc.ontrack = ev => {
         if (ev.track.kind === "video") {
           videoStream.addTrack(ev.track);
-          if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0;
-          if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+          if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0.012;
+          if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 12;
           v.play().catch(() => {});
         } else if (ev.track.kind === "audio") {
           audioStream.addTrack(ev.track);
