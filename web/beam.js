@@ -340,7 +340,7 @@
             sampleArtTintFromImg(img);
         } else {
             const hue = hueOf(h.id);
-            $("bgwall").style.background = `radial-gradient(52% 60% at 74% 26%, hsla(${hue}, 82%, 62%, .36), transparent 64%), radial-gradient(46% 52% at 22% 72%, hsla(${hue - 24}, 82%, 58%, .24), transparent 60%), radial-gradient(38% 45% at 54% 92%, hsla(${hue + 38}, 78%, 60%, .22), transparent 62%), #07090f`;
+            $("bgwall").style.background = `radial-gradient(52% 60% at 74% 26%, hsla(${hue}, 82%, 62%, .36), transparent 64%), radial-gradient(46% 52% at 22% 72%, hsla(${hue - 24}, 82%, 58%, .24), transparent 60%), radial-gradient(38% 45% at 54% 92%, hsla(${hue + 38}, 78%, 60%, .22), transparent 62%), #07090e`;
             setHueTint(hue);
         }
     }
