@@ -838,7 +838,16 @@
     // Fullscreen toolbar auto-hides until the pointer touches the top edge (docked bar stays visible outside fullscreen).
     let hideT = null;
     const isFs = () => $("session").classList.contains("fs");
-    const showBar = () => { if (!isFs()) return; clearTimeout(hideT); $("sbar").classList.add("show"); $("edge-hint").style.opacity = 0; };
+    const showBar = () => {
+        if (!isFs()) return;
+        clearTimeout(hideT);
+        const bar = $("sbar");
+        if (!bar.classList.contains("show")) {
+            bar.classList.add("show");
+            void bar.offsetHeight;
+        }
+        $("edge-hint").style.opacity = 0;
+    };
     const menuOpen = () => { const s = cur(), b = s && bridge(s); return $("keys-menu").classList.contains("open") || $("mon-menu").classList.contains("open") || $("qual-menu").classList.contains("open") || $("quick-menu").classList.contains("open") || (b && b.clipboardOpen()); };
     const barHovered = () => $("sbar").matches(":hover") || $("edge").matches(":hover") || $("edge-hint").matches(":hover");
     const hideBar = (ms = 400) => {
