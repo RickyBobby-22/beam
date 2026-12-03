@@ -505,7 +505,9 @@
             case "app": s.appName = d.appName || s.appName; s.step = Math.max(s.step, 2); break;
             case "connected": s.step = Math.max(s.step, 2); break;
             case "video": goLive(s); break;
-            case "top-edge": if (current === s.sid) { showBar(); hideBar(900); } break;
+            case "top-edge": if (current === s.sid) { showBar(); hideBar(1500); } break;
+            case "top-leave": if (current === s.sid && $("sbar").classList.contains("show")) hideBar(300); break;
+            case "toggle-bar": if (current === s.sid) toggleBar(); break;
             case "monitors":
                 if (Array.isArray(d.monitors)) {
                     s.monitors = d.monitors;
@@ -838,24 +840,46 @@
     const isFs = () => $("session").classList.contains("fs");
     const showBar = () => { if (!isFs()) return; clearTimeout(hideT); $("sbar").classList.add("show"); $("edge-hint").style.opacity = 0; };
     const menuOpen = () => { const s = cur(), b = s && bridge(s); return $("keys-menu").classList.contains("open") || $("mon-menu").classList.contains("open") || $("qual-menu").classList.contains("open") || $("quick-menu").classList.contains("open") || (b && b.clipboardOpen()); };
-    const hideBar = (ms = 350) => {
+    const barHovered = () => $("sbar").matches(":hover") || $("edge").matches(":hover") || $("edge-hint").matches(":hover");
+    const hideBar = (ms = 400) => {
         if (!isFs()) return;
         clearTimeout(hideT);
         hideT = setTimeout(() => {
             if (!isFs()) return;
-            if (menuOpen() || $("sbar").matches(":hover") || $("edge").matches(":hover")) return hideBar(350);
+            if (menuOpen() || barHovered()) return hideBar(400);
             $("sbar").classList.remove("show");
             $("edge-hint").style.opacity = 1;
         }, ms);
     };
+    function toggleBar() {
+        if (!isFs()) return;
+        if ($("sbar").classList.contains("show")) {
+            clearTimeout(hideT);
+            closeMenus();
+            $("sbar").classList.remove("show");
+            $("edge-hint").style.opacity = 1;
+        } else {
+            showBar();
+            hideBar(3500);
+        }
+    }
     function flashBar() { if (!isFs()) return; showBar(); hideBar(1800); }
-    $("edge").addEventListener("mouseenter", showBar);
-    $("edge").addEventListener("mouseleave", () => hideBar(350));
-    $("edge-hint").addEventListener("mouseenter", showBar);
+    const onEdgeActivity = e => { if (!e || !e.buttons) showBar(); };
+    for (const ev of ["pointerenter", "mouseenter", "pointermove", "mousemove"]) {
+        $("edge").addEventListener(ev, onEdgeActivity, { passive: true });
+        $("edge-hint").addEventListener(ev, onEdgeActivity, { passive: true });
+    }
+    $("edge").addEventListener("pointerdown", () => { showBar(); hideBar(2500); });
+    $("edge").addEventListener("mouseleave", () => hideBar(1200));
+    $("edge-hint").addEventListener("mouseleave", () => hideBar(1200));
     $("edge-hint").addEventListener("click", () => { showBar(); hideBar(2500); });
+    $("sbar").addEventListener("pointerenter", showBar);
     $("sbar").addEventListener("mouseenter", showBar);
-    $("sbar").addEventListener("mouseleave", () => hideBar(350));
+    $("sbar").addEventListener("mouseleave", () => hideBar(400));
     $("sbar").addEventListener("focusin", showBar);
+    const onWinTopEdge = e => { if (isFs() && !e.buttons && e.clientY <= 14) { showBar(); hideBar(1500); } };
+    window.addEventListener("pointermove", onWinTopEdge, { passive: true });
+    window.addEventListener("mousemove", onWinTopEdge, { passive: true });
 
     // ---------------- add a device (enroll) ----------------
     let addStep = 1, addKind = "pc", addTimer = null, addKnown = new Set(), addFound = null, addExpires = 0, addLinuxCmd = "", lastFocus = null;
@@ -1072,6 +1096,7 @@
         const ap = t.closest("[data-app]"); if (ap && selected != null) { setPref(selected, "app", Number(ap.dataset.app)); renderHost(); return; }
     });
     document.addEventListener("keydown", e => {
+        if (e.ctrlKey && e.altKey && e.shiftKey && e.code === "KeyB" && isFs()) { e.preventDefault(); toggleBar(); return; }
         if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[role=button]")) { e.preventDefault(); e.target.click(); return; }
         if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && $("session").hidden && $("add").hidden && $("settings").hidden) { e.preventDefault(); $("q").focus(); }
         if (e.key === "Escape") { if (!$("add").hidden) closeAdd(); else if (!$("settings").hidden) closeSettings(); else closeMenus(); }

@@ -88,6 +88,23 @@
     ro.observe(document.getElementById("term"));
     window.addEventListener("resize", sendResize);
 
+    let lastTopEdge = 0, nearTop = false;
+    const onTopEdgeMove = e => {
+        if (!e.buttons && e.clientY <= 16) {
+            nearTop = true;
+            const now = performance.now();
+            if (now - lastTopEdge > 150) { lastTopEdge = now; post("top-edge"); }
+        } else if (nearTop && e.clientY > 100) {
+            nearTop = false;
+            post("top-leave");
+        }
+    };
+    window.addEventListener("pointermove", onTopEdgeMove, { passive: true });
+    window.addEventListener("mousemove", onTopEdgeMove, { passive: true });
+    window.addEventListener("keydown", e => {
+        if (e.ctrlKey && e.altKey && e.shiftKey && e.code === "KeyB") { e.preventDefault(); post("toggle-bar"); }
+    });
+
     window.beamBridge = {
         stats: async () => ({ transport: "websocket", route: "tunnel", protocol: "WSS" }),
         snapshot: () => null,

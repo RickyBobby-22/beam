@@ -116,12 +116,21 @@
     const ny = Math.max(0, Math.min(1, (e.clientY - oy) / rh));
     return [Math.round(nx * 65535), Math.round(ny * 65535)];
   }
-  let lastTopEdge = 0;
-  v.addEventListener("pointermove", e => {
-    if (!document.pointerLockElement && e.clientY <= 12) {
+  let lastTopEdge = 0, nearTop = false;
+  const onTopEdgeMove = e => {
+    if (document.pointerLockElement) return;
+    if (!e.buttons && e.clientY <= 16) {
+      nearTop = true;
       const now = performance.now();
-      if (now - lastTopEdge > 250) { lastTopEdge = now; post("top-edge"); }
+      if (now - lastTopEdge > 150) { lastTopEdge = now; post("top-edge"); }
+    } else if (nearTop && e.clientY > 100) {
+      nearTop = false;
+      post("top-leave");
     }
+  };
+  window.addEventListener("pointermove", onTopEdgeMove, { passive: true });
+  window.addEventListener("mousemove", onTopEdgeMove, { passive: true });
+  v.addEventListener("pointermove", e => {
     const b = new ArrayBuffer(5), dv = new DataView(b);
     if (document.pointerLockElement === v) {
       dv.setUint8(0, 2);
@@ -181,7 +190,16 @@
     for (const code of [...heldKeys]) sendCode(code, false);
     heldKeys.clear();
   };
-  window.addEventListener("keydown", e => sendKey(e, true));
+  window.addEventListener("keydown", e => {
+    if (embedded && e.ctrlKey && e.altKey && e.shiftKey && e.code === "KeyB") {
+      e.preventDefault();
+      if (document.pointerLockElement) document.exitPointerLock();
+      releaseHeld();
+      post("toggle-bar");
+      return;
+    }
+    sendKey(e, true);
+  });
   window.addEventListener("keyup", e => sendKey(e, false));
   window.addEventListener("blur", releaseHeld);
   document.addEventListener("visibilitychange", () => { if (document.hidden) releaseHeld(); });
