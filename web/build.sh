@@ -4,10 +4,13 @@ set -e
 cd "$(dirname "$0")"
 rm -rf dist && mkdir dist
 node -e '
-const fs = require("fs");
-const s = fs.readFileSync("index.src.html", "utf8");
-const i = fs.readFileSync("icons.svg.txt", "utf8");
-fs.writeFileSync("dist/index.html", s.replace("<!--ICONS-->", i));
+const fs = require("fs"), crypto = require("crypto");
+const hash = f => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex").slice(0, 8);
+const s = fs.readFileSync("index.src.html", "utf8")
+  .replace("<!--ICONS-->", fs.readFileSync("icons.svg.txt", "utf8"))
+  .replace("href=\"beam.css\"", `href="beam.css?v=${hash("beam.css")}"`)
+  .replace("src=\"beam.js\"", `src="beam.js?v=${hash("beam.js")}"`);
+fs.writeFileSync("dist/index.html", s);
 '
 cp beam.js beam.css manifest.webmanifest icon.svg dist/
 [ -f config.json ] && cp config.json dist/ || cp config.example.json dist/config.json
