@@ -412,6 +412,7 @@
           }).join("")}</div></div>`;
     }
 
+    let lastScrollKey = "";
     function render(animateTabs = false) {
         const vis = sortedHosts();
         if (hostsLoaded && (selected == null || !vis.some(h => h.id === selected))) {
@@ -422,6 +423,8 @@
         renderTabs(animateTabs);
         $("banner").innerHTML = relayOk === false && hosts.size ? `<div class="banner bad">${ic("warning-circle")}<span class="tx"><b>Lost contact with the relay</b><span>Showing the last known state. Beam keeps trying.</span></span></div>` : "";
         $("view-host").hidden = view !== "host"; $("view-all").hidden = view !== "all";
+        const scrollKey = view + ":" + (view === "host" ? (selected ?? "") : "");
+        if (scrollKey !== lastScrollKey) { lastScrollKey = scrollKey; const ms = $("main-scroll"); if (ms) ms.scrollTop = 0; }
         if (document.activeElement?.id === "rename-in") return;
         if (view === "host") renderHost(); else renderAll();
     }
