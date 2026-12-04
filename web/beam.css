@@ -105,7 +105,7 @@ svg.ph { width: 18px; height: 18px; fill: currentColor; flex-shrink: 0; display:
   height: 100%; border-radius: 24px; padding: 16px 12px 12px;
   display: flex; flex-direction: column; gap: 15px; overflow-y: auto; scrollbar-width: none;
 }
-.brand { display: flex; align-items: baseline; gap: 10px; padding: 2px 8px; }
+.brand { display: flex; align-items: center; gap: 10px; min-height: 28px; padding: 0 8px; }
 .brand b { font: 700 24px/1 var(--display); letter-spacing: -.025em; }
 .live-tag { margin-left: auto; font-size: var(--t-meta); font-weight: 500; color: var(--label-2); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .live-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px rgba(50, 215, 75, .75); }
