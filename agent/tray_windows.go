@@ -4,9 +4,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -83,6 +85,31 @@ var app = &appState{
 	client:       &http.Client{Timeout: 1200 * time.Millisecond},
 }
 
+// patchPEWindowsGUI flips a Windows PE executable's OptionalHeader.Subsystem from
+// IMAGE_SUBSYSTEM_WINDOWS_CUI (3) to IMAGE_SUBSYSTEM_WINDOWS_GUI (2) in place so
+// launching beam.exe tray from Task Scheduler or Start Menu never opens a console window.
+func patchPEWindowsGUI(b []byte) {
+	if len(b) < 0x40 || b[0] != 'M' || b[1] != 'Z' {
+		return
+	}
+	lfanew := int(binary.LittleEndian.Uint32(b[0x3C:0x40]))
+	opt := lfanew + 24
+	if lfanew < 0 || opt+70 > len(b) {
+		return
+	}
+	if b[lfanew] != 'P' || b[lfanew+1] != 'E' || b[lfanew+2] != 0 || b[lfanew+3] != 0 {
+		return
+	}
+	magic := binary.LittleEndian.Uint16(b[opt : opt+2])
+	if magic != 0x020b && magic != 0x010b {
+		return
+	}
+	if binary.LittleEndian.Uint16(b[opt+68:opt+70]) == 3 {
+		binary.LittleEndian.PutUint16(b[opt+68:opt+70], 2)
+		binary.LittleEndian.PutUint32(b[opt+64:opt+68], 0)
+	}
+}
+
 func syncTrayBinary(self string) {
 	pf := os.Getenv("ProgramFiles")
 	if pf == "" || self == "" {
@@ -93,11 +120,14 @@ func syncTrayBinary(self string) {
 	if filepath.Clean(self) == filepath.Clean(dst) {
 		return
 	}
-	srcHash, err := fileSHA256(self)
+	data, err := os.ReadFile(self)
 	if err != nil {
 		return
 	}
-	if dstHash, err := fileSHA256(dst); err == nil && dstHash == srcHash {
+	patchPEWindowsGUI(data)
+	sum := sha256.Sum256(data)
+	wantHash := hex.EncodeToString(sum[:])
+	if dstHash, err := fileSHA256(dst); err == nil && dstHash == wantHash {
 		return
 	}
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
@@ -109,25 +139,16 @@ func syncTrayBinary(self string) {
 	if _, err := os.Stat(dst); err == nil {
 		_ = os.Rename(dst, old)
 	}
-	in, err := os.Open(self)
-	if err != nil {
-		return
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-	if err != nil {
-		_ = os.Rename(old, dst)
-		return
-	}
-	_, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
-	if copyErr != nil || closeErr != nil {
+	if err := os.WriteFile(dst, data, 0o755); err != nil {
 		_ = os.Remove(dst)
 		_ = os.Rename(old, dst)
 	}
 }
 
 func runTray() error {
+	// Detach any console window if launched via beam-agent.exe tray directly.
+	procFreeConsole.Call()
+
 	// Single instance guard
 	hMut, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(utf16Ptr(`Local\BeamTraySingleInstance`))))
 	if hMut == 0 || err == syscall.Errno(183) { // ERROR_ALREADY_EXISTS

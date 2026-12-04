@@ -4,6 +4,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -225,6 +226,32 @@ func copyFileFresh(src, dst string) error {
 	return nil
 }
 
+// patchFilePEWindowsGUI flips OptionalHeader.Subsystem from CUI (3) to GUI (2)
+// so beam.exe launches without opening a console window.
+func patchFilePEWindowsGUI(path string) {
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) < 0x40 || b[0] != 'M' || b[1] != 'Z' {
+		return
+	}
+	lfanew := int(binary.LittleEndian.Uint32(b[0x3C:0x40]))
+	opt := lfanew + 24
+	if lfanew < 0 || opt+70 > len(b) {
+		return
+	}
+	if b[lfanew] != 'P' || b[lfanew+1] != 'E' || b[lfanew+2] != 0 || b[lfanew+3] != 0 {
+		return
+	}
+	magic := binary.LittleEndian.Uint16(b[opt : opt+2])
+	if magic != 0x020b && magic != 0x010b {
+		return
+	}
+	if binary.LittleEndian.Uint16(b[opt+68:opt+70]) == 3 {
+		binary.LittleEndian.PutUint16(b[opt+68:opt+70], 2)
+		binary.LittleEndian.PutUint32(b[opt+64:opt+68], 0)
+		_ = os.WriteFile(path, b, 0o755)
+	}
+}
+
 type installResult struct {
 	BeamURL  string
 	Owner    string
@@ -325,6 +352,7 @@ Start-Sleep -Milliseconds 400
 	if err := copyFileFresh(agentExe, trayExe); err != nil {
 		return nil, fmt.Errorf("Could not install tray binary: %w", err)
 	}
+	patchFilePEWindowsGUI(trayExe)
 	icReset := exec.Command("icacls.exe", trayExe, "/reset")
 	icReset.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	_ = icReset.Run()
@@ -332,7 +360,7 @@ Start-Sleep -Milliseconds 400
 	onProgress(90, "Configuring firewall, background tasks & uninstaller…")
 	ver := manifest.AgentVersion
 	if ver == "" {
-		ver = "0.5.0"
+		ver = "0.5.1"
 	}
 	psSetup := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'

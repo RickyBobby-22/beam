@@ -419,6 +419,7 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
     int64_t lastEncodeWallUs = 0;
     int64_t nextFrameUs = 0;
     uint64_t frameCount = 0;
+    int consecEncodeFails = 0;
     DWORD lastClipSeq = GetClipboardSequenceNumber();
 
     while (g_running.load(std::memory_order_acquire)) {
@@ -508,11 +509,21 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
                 g_stats.lastError = err;
             }
             wakeDisplay();
+            // Release encoder before full DXGI re-init so NVENC unregisters the old texture cleanly.
+            enc.reset();
             std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            if (initAll(cap.monitorIndex())) {
+                consecEncodeFails = 0;
+                sess->forceIdr.store(true, std::memory_order_release);
+            }
             continue;
         }
         if (cf.reinitialized) {
-            if (!initEncoder()) continue;
+            if (!initEncoder()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                continue;
+            }
+            consecEncodeFails = 0;
             sess->forceIdr.store(true, std::memory_order_release);
             continue;
         }
@@ -522,14 +533,31 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
         if (!cf.updated && !wantIdr && (now - lastEncodeWallUs) < 250000) {
             continue;
         }
-        if (!cf.texture || !enc) continue;
+        if (!cf.texture) continue;
+        if (!enc) {
+            if (!initEncoder()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                continue;
+            }
+            consecEncodeFails = 0;
+            sess->forceIdr.store(true, std::memory_order_release);
+            continue;
+        }
 
         beam::EncodedFrame ef{};
         if (!enc->encode(cf.captureUs, wantIdr, ef, err)) {
             std::lock_guard<std::mutex> lk(g_stats.metaMu);
             g_stats.lastError = err;
+            if (++consecEncodeFails >= 5) {
+                consecEncodeFails = 0;
+                enc.reset();
+                if (initAll(cap.monitorIndex())) {
+                    sess->forceIdr.store(true, std::memory_order_release);
+                }
+            }
             continue;
         }
+        consecEncodeFails = 0;
         {
             std::lock_guard<std::mutex> lk(g_stats.metaMu);
             if (!g_stats.lastError.empty()) g_stats.lastError.clear();

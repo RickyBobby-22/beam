@@ -321,6 +321,7 @@ bool DxgiCapture::acquire(uint32_t timeoutMs, CapturedFrame& out, std::string& e
         return true;
     }
     if (FAILED(hr)) {
+        releaseDuplication();
         char buf[128];
         std::snprintf(buf, sizeof(buf), "AcquireNextFrame failed (0x%08lx)", static_cast<unsigned long>(hr));
         err = buf;

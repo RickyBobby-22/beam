@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.5.0"
+const version = "0.5.1"
 
 type Config struct {
 	BeamURL     string   `json:"beamUrl"`

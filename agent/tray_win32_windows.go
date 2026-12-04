@@ -16,6 +16,7 @@ var (
 
 	procGetModuleHandleW        = trayKernel32.NewProc("GetModuleHandleW")
 	procCreateMutexW            = trayKernel32.NewProc("CreateMutexW")
+	procFreeConsole             = trayKernel32.NewProc("FreeConsole")
 	procSetProcessDpiAwareCtx   = modUser32.NewProc("SetProcessDpiAwarenessContext")
 	procGetDpiForWindow         = modUser32.NewProc("GetDpiForWindow")
 	procRegisterClassExW        = modUser32.NewProc("RegisterClassExW")
