@@ -20,6 +20,7 @@ if(WIN32)
         src/mf_encoder.cpp
         src/wasapi_audio.cpp
         src/win_input.cpp
+        src/win_gamepad.cpp
     )
 
     target_include_directories(beam-engine PRIVATE

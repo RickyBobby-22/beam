@@ -25,7 +25,7 @@
     let selected = store.get("beam.selected"), view = "host";
     const sessions = []; // { sid, hostId, appId, appName, frame, phase, started, samples, lastStats, log }
     let current = null;  // sid shown full-window
-    const DEFAULTS = { res: "native", aspect: "native", fps: "60", bitrate: "20000", fit: "contain", transport: "webrtc", app: null, auto: false };
+    const DEFAULTS = { res: "native", aspect: "native", codec: "auto", decoder: "webrtc", fps: "60", bitrate: "20000", fit: "contain", transport: "webrtc", app: null, auto: false };
     const prefs = id => ({ ...DEFAULTS, ...(CFG.defaults || {}), ...store.get("beam.prefs." + id, {}) });
     const setPref = (id, k, v) => { const p = store.get("beam.prefs." + id, {}); p[k] = v; store.set("beam.prefs." + id, p); };
     const history = id => store.get("beam.last." + id);
@@ -317,6 +317,7 @@
             ) : (
               seg("Aspect ratio", "aspect", [["native", "Native"], ["viewer", "This screen"], ["16:9", "16:9"], ["16:10", "16:10"], ["21:9", "21:9"]], p) +
               seg("Resolution", "res", [["native", "Native"], ["720p", "720p"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]], p) +
+              seg("Codec", "codec", [["auto", "H.264"], ["hevc", "HEVC"], ["av1", "AV1"]], p) +
               seg("Frame rate", "fps", [["30", "30"], ["60", "60"], ["120", "120"]], p) +
               seg("Quality", "bitrate", [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]], p)
             )}
@@ -451,7 +452,7 @@
         } else {
             appName = "Desktop";
             sessKind = "engine";
-            q = new URLSearchParams({ fps: p.fps, bitrate: p.bitrate, videoSize: p.res, aspect: p.aspect || "native", fit: p.fit || "contain", beamSession: sid });
+            q = new URLSearchParams({ fps: p.fps, bitrate: p.bitrate, videoSize: p.res, aspect: p.aspect || "native", codec: p.codec || "auto", decoder: p.decoder || "webrtc", fit: p.fit || "contain", beamSession: sid });
             frameUrl = `/d/${hostId}/engine/?` + q;
         }
         const frame = document.createElement("iframe");
@@ -682,7 +683,8 @@
             ? mons.map(m => {
                 const idx = Number(m.index) || 0;
                 const on = idx === active;
-                return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-switch-mon="${idx}">${on ? "● " : ""}Display ${idx + 1}<kbd>${Number(m.width) || 0}×${Number(m.height) || 0}</kbd></button>`;
+                const nm = m.name && !/^\\\\\.\\DISPLAY/i.test(m.name) ? ` · ${m.name.length > 22 ? m.name.slice(0, 22) + "…" : m.name}` : "";
+                return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-switch-mon="${idx}">${on ? "● " : ""}Display ${idx + 1}${esc(nm)}<kbd>${Number(m.width) || 0}×${Number(m.height) || 0}</kbd></button>`;
             }).join("")
             : `<div class="mhd" style="text-transform:none;font-weight:400">Detecting displays…</div>`);
     }
@@ -691,12 +693,14 @@
         if (!s || s.kind !== "engine") { wrap.hidden = true; return; }
         wrap.hidden = false;
         const p = prefs(s.hostId);
-        const curCfg = bridge(s)?.getStreamConfig?.() || { videoSize: p.res || "native", aspect: p.aspect || "native", fps: String(p.fps || "60"), bitrate: String(p.bitrate || "20000"), fit: p.fit || "contain" };
+        const curCfg = bridge(s)?.getStreamConfig?.() || { videoSize: p.res || "native", aspect: p.aspect || "native", codec: p.codec || "auto", decoder: p.decoder || "webrtc", fps: String(p.fps || "60"), bitrate: String(p.bitrate || "20000"), fit: p.fit || "contain" };
         const aspectOpts = [["native", "Host native"], ["viewer", "Match this screen"], ["16:9", "16:9"], ["16:10", "16:10"], ["21:9", "21:9"]];
         const resOpts = [["native", "Native"], ["720p", "720p"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]];
+        const codecOpts = [["auto", "H.264 (default)"], ["hevc", "HEVC (H.265)"], ["av1", "AV1"]];
         const fpsOpts = [["30", "30 fps"], ["60", "60 fps"], ["120", "120 fps"]];
         const brOpts = [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]];
         const fitOpts = [["contain", "Fit screen"], ["cover", "Fill screen"], ["fill", "Stretch"]];
+        const decOpts = bridge(s)?.canUseWebCodecs?.() ? [["webrtc", "WebRTC (standard)"], ["webcodecs", "WebCodecs (zero-buffer)"]] : null;
         const mk = (k, opts, curVal) => opts.map(([v, lbl]) => {
             const on = String(curVal) === v;
             return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-qual-k="${k}" data-qual-v="${v}">${on ? "● " : ""}${lbl}</button>`;
@@ -704,9 +708,11 @@
         $("qual-menu").innerHTML =
             `<div class="mhd">Aspect ratio (auto-restores)</div>` + mk("aspect", aspectOpts, curCfg.aspect || "native") +
             `<div class="msep"></div><div class="mhd">Resolution</div>` + mk("res", resOpts, curCfg.videoSize || "native") +
+            `<div class="msep"></div><div class="mhd">Codec</div>` + mk("codec", codecOpts, curCfg.codec || "auto") +
             `<div class="msep"></div><div class="mhd">Frame rate</div>` + mk("fps", fpsOpts, curCfg.fps) +
             `<div class="msep"></div><div class="mhd">Bitrate</div>` + mk("bitrate", brOpts, curCfg.bitrate) +
-            `<div class="msep"></div><div class="mhd">Scaling</div>` + mk("fit", fitOpts, curCfg.fit || "contain");
+            `<div class="msep"></div><div class="mhd">Scaling</div>` + mk("fit", fitOpts, curCfg.fit || "contain") +
+            (decOpts ? `<div class="msep"></div><div class="mhd">Decoder</div>` + mk("decoder", decOpts, curCfg.decoder || "webrtc") : "");
     }
     renderKeysMenu(null);
     const cur = () => sessions.find(x => x.sid === current);
@@ -716,6 +722,8 @@
         const lbl = t.textContent.replace(/^●\s*/, "");
         if (k === "aspect") setPref(s.hostId, "aspect", v);
         else if (k === "res") setPref(s.hostId, "res", v);
+        else if (k === "codec") setPref(s.hostId, "codec", v);
+        else if (k === "decoder") setPref(s.hostId, "decoder", v);
         else if (k === "fps") setPref(s.hostId, "fps", v);
         else if (k === "bitrate") setPref(s.hostId, "bitrate", v);
         else if (k === "fit") setPref(s.hostId, "fit", v);
@@ -724,6 +732,8 @@
         } else {
             if (k === "aspect") b.setStreamConfig({ aspect: v });
             else if (k === "res") b.setStreamConfig({ videoSize: v });
+            else if (k === "codec") b.setCodec?.(v);
+            else if (k === "decoder") b.setDecoder?.(v);
             else if (k === "fps") b.setStreamConfig({ fps: v });
             else if (k === "bitrate") b.setStreamConfig({ bitrate: v });
             else if (k === "fit") b.setStreamConfig({ fit: v });

@@ -1,7 +1,10 @@
 #include "dxgi_capture.hpp"
 #include "win_desktop.hpp"
 #include <d3d11_4.h>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <cwchar>
 
 namespace beam {
 
@@ -53,8 +56,22 @@ std::vector<MonitorInfo> DxgiCapture::listMonitors() const {
         for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)) && output; ++o) {
             DXGI_OUTPUT_DESC d{};
             if (SUCCEEDED(output->GetDesc(&d)) && d.AttachedToDesktop) {
-                char nm[64] = "";
-                WideCharToMultiByte(CP_UTF8, 0, d.DeviceName, -1, nm, sizeof(nm) - 1, nullptr, nullptr);
+                char nm[128] = "";
+                DISPLAY_DEVICEW dd{};
+                dd.cb = sizeof(dd);
+                if (EnumDisplayDevicesW(d.DeviceName, 0, &dd, 0) && dd.DeviceString[0]) {
+                    WideCharToMultiByte(CP_UTF8, 0, dd.DeviceString, -1, nm, sizeof(nm) - 1, nullptr, nullptr);
+                }
+                if (!nm[0] || std::strcmp(nm, "Generic PnP Monitor") == 0) {
+                    DISPLAY_DEVICEW ad{};
+                    ad.cb = sizeof(ad);
+                    for (DWORD di = 0; EnumDisplayDevicesW(nullptr, di, &ad, 0); ++di) {
+                        if (std::wcscmp(ad.DeviceName, d.DeviceName) == 0 && ad.DeviceString[0]) {
+                            WideCharToMultiByte(CP_UTF8, 0, ad.DeviceString, -1, nm, sizeof(nm) - 1, nullptr, nullptr);
+                            break;
+                        }
+                    }
+                }
                 MonitorInfo mi;
                 mi.index = idx++;
                 mi.name = nm[0] ? nm : ("Display " + std::to_string(mi.index + 1));

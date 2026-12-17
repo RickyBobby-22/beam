@@ -294,14 +294,32 @@ bool MfH264Encoder::encode(int64_t captureUs, bool forceIdr, EncodedFrame& out, 
     return true;
 }
 
+std::vector<VideoCodec> probeSupportedCodecs(ID3D11Device* device) {
+    auto list = NvencEncoder::probeCodecs(device);
+    bool hasH264 = false;
+    for (auto c : list) if (c == VideoCodec::H264) hasH264 = true;
+    if (!hasH264) list.insert(list.begin(), VideoCodec::H264);
+    return list;
+}
+
 std::unique_ptr<IVideoEncoder> createVideoEncoder(
     ID3D11Device* device, ID3D11Texture2D* inputTex,
     uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrateBps,
-    std::string& err) {
+    std::string& err, VideoCodec codec) {
     std::string nvErr;
-    auto nv = std::make_unique<NvencEncoder>();
+    auto nv = std::make_unique<NvencEncoder>(codec);
     if (nv->init(device, inputTex, width, height, fps, bitrateBps, nvErr)) {
         return nv;
+    }
+    if (codec != VideoCodec::H264) {
+        std::fprintf(stderr, "[beam-engine] NVENC %s unavailable (%s); falling back to H.264...\n",
+                     codecName(codec), nvErr.c_str());
+        auto nv264 = std::make_unique<NvencEncoder>(VideoCodec::H264);
+        std::string nv264Err;
+        if (nv264->init(device, inputTex, width, height, fps, bitrateBps, nv264Err)) {
+            return nv264;
+        }
+        nvErr = nv264Err;
     }
     std::fprintf(stderr, "[beam-engine] NVENC unavailable (%s); trying Media Foundation H.264...\n", nvErr.c_str());
     std::string mfErr;

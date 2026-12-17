@@ -7,7 +7,8 @@
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #07090f; color: #f5f7fc; font: 13px/1.4 "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; user-select: none; }
-  #v { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; cursor: default; outline: none; }
+  #v, #vc { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; cursor: default; outline: none; }
+  #vc { display: none; pointer-events: none; }
   #hud { position: fixed; top: 12px; left: 12px; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
     padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.075);
     -webkit-backdrop-filter: blur(28px) saturate(1.9) brightness(1.16); backdrop-filter: blur(28px) saturate(1.9) brightness(1.16);
@@ -27,6 +28,7 @@
 </head>
 <body>
 <video id="v" autoplay playsinline muted tabindex="0"></video>
+<canvas id="vc"></canvas>
 <audio id="a" autoplay></audio>
 <button id="unmute" type="button" hidden>Click to enable audio</button>
 <div id="hud">
@@ -62,10 +64,16 @@
   let curBitrate = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
   let curVideoSize = (qs.get("videoSize") || "native").toLowerCase();
   let curAspect = (qs.get("aspect") || "native").toLowerCase();
+  let curCodec = (qs.get("codec") || "auto").toLowerCase();
+  let curDecoder = (qs.get("decoder") || "webrtc").toLowerCase();
   let curFit = ["contain", "cover", "fill"].includes(qs.get("fit")) ? qs.get("fit") : "contain";
+  const vc = $("vc");
   v.style.objectFit = curFit;
+  vc.style.objectFit = curFit;
   let lastHostClip = "";
   let clipSyncState = "";
+  let webCodecsActive = false;
+  let videoDecoder = null;
   const apiBase = location.pathname.includes("/d/") ? location.pathname.replace(/\/engine\/?(index\.html)?$/, "/api/engine") : "/api";
 
   const RES_HEIGHT = { "720p": 720, "1080p": 1080, "1440p": 1440, "4k": 2160 };
@@ -109,6 +117,7 @@
     if (opts.fit === "contain" || opts.fit === "cover" || opts.fit === "fill") {
       curFit = opts.fit;
       v.style.objectFit = curFit;
+      vc.style.objectFit = curFit;
     }
     if (hostChanged) applyHostAspect(curAspect, curVideoSize);
     if (!reconfig && opts.fit != null) return;
@@ -231,6 +240,56 @@
   window.addEventListener("blur", releaseHeld);
   document.addEventListener("visibilitychange", () => { if (document.hidden) releaseHeld(); });
 
+  // Browser Gamepad API -> XUSB binary packet type 14 (14 bytes)
+  const padPrev = new Map();
+  const clampI16 = x => Math.max(-32768, Math.min(32767, Math.round(x * 32767)));
+  function pollGamepads() {
+    if (dc && dc.readyState === "open" && navigator.getGamepads) {
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < Math.min(4, pads.length); i++) {
+        const gp = pads[i];
+        if (!gp || !gp.connected) { padPrev.delete(i); continue; }
+        const b = gp.buttons || [], ax = gp.axes || [];
+        let mask = 0;
+        const pressed = idx => !!(b[idx] && b[idx].pressed);
+        if (pressed(12)) mask |= 0x0001; // D-Up
+        if (pressed(13)) mask |= 0x0002; // D-Down
+        if (pressed(14)) mask |= 0x0004; // D-Left
+        if (pressed(15)) mask |= 0x0008; // D-Right
+        if (pressed(9))  mask |= 0x0010; // Start
+        if (pressed(8))  mask |= 0x0020; // Back
+        if (pressed(10)) mask |= 0x0040; // LThumb
+        if (pressed(11)) mask |= 0x0080; // RThumb
+        if (pressed(4))  mask |= 0x0100; // LB
+        if (pressed(5))  mask |= 0x0200; // RB
+        if (pressed(16)) mask |= 0x0400; // Guide
+        if (pressed(0))  mask |= 0x1000; // A
+        if (pressed(1))  mask |= 0x2000; // B
+        if (pressed(2))  mask |= 0x4000; // X
+        if (pressed(3))  mask |= 0x8000; // Y
+        const lt = Math.max(0, Math.min(255, Math.round((b[6]?.value || 0) * 255)));
+        const rt = Math.max(0, Math.min(255, Math.round((b[7]?.value || 0) * 255)));
+        const lx = clampI16(ax[0] || 0);
+        const ly = clampI16(-(ax[1] || 0));
+        const rx = clampI16(ax[2] || 0);
+        const ry = clampI16(-(ax[3] || 0));
+        const sig = `${mask},${lt},${rt},${lx},${ly},${rx},${ry}`;
+        if (padPrev.get(i) !== sig) {
+          padPrev.set(i, sig);
+          const buf = new ArrayBuffer(14), dv = new DataView(buf);
+          dv.setUint8(0, 14); dv.setUint8(1, i);
+          dv.setUint16(2, mask, true);
+          dv.setUint8(4, lt); dv.setUint8(5, rt);
+          dv.setInt16(6, lx, true); dv.setInt16(8, ly, true);
+          dv.setInt16(10, rx, true); dv.setInt16(12, ry, true);
+          sendFast(buf);
+        }
+      }
+    }
+    requestAnimationFrame(pollGamepads);
+  }
+  requestAnimationFrame(pollGamepads);
+
   const lockMouse = () => { if (document.pointerLockElement === v) document.exitPointerLock(); else v.requestPointerLock?.(); };
   $("btn-lock").onclick = lockMouse;
   document.addEventListener("pointerlockchange", () => $("btn-lock").classList.toggle("on", document.pointerLockElement === v));
@@ -291,8 +350,65 @@
     return [{ urls: "stun:stun.cloudflare.com:3478" }];
   }
 
+  function canUseWebCodecs() {
+    return typeof VideoDecoder === "function" && typeof RTCRtpReceiver !== "undefined" && typeof RTCRtpReceiver.prototype.createEncodedStreams === "function";
+  }
+
+  function startWebCodecsPipeline(receiver, codecHint) {
+    if (!canUseWebCodecs()) return false;
+    try {
+      if (videoDecoder) { try { videoDecoder.close(); } catch {} videoDecoder = null; }
+      const { readable } = receiver.createEncodedStreams();
+      const ctx = vc.getContext("2d", { alpha: false, desynchronized: true });
+      const codecStr = codecHint === "av1" ? "av01.0.08M.08" : codecHint === "hevc" ? "hvc1.1.6.L120.90" : "avc1.640033";
+      let configured = false;
+      videoDecoder = new VideoDecoder({
+        output(frame) {
+          if (vc.width !== frame.displayWidth || vc.height !== frame.displayHeight) {
+            vc.width = frame.displayWidth;
+            vc.height = frame.displayHeight;
+          }
+          ctx.drawImage(frame, 0, 0);
+          frame.close();
+          if (!webCodecsActive) { webCodecsActive = true; vc.style.display = "block"; }
+          if (!liveSent) { liveSent = true; post("video"); v.focus(); }
+        },
+        error(err) {
+          console.warn("WebCodecs decode error, falling back to <video>:", err);
+          webCodecsActive = false; vc.style.display = "none";
+        }
+      });
+      const reader = readable.getReader();
+      (async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const isKey = value.type === "key";
+          if (!configured) {
+            if (!isKey) continue;
+            videoDecoder.configure({ codec: codecStr, optimizeForLatency: true, hardwareAcceleration: "prefer-hardware" });
+            configured = true;
+          }
+          if (videoDecoder.state === "configured") {
+            videoDecoder.decode(new EncodedVideoChunk({
+              type: isKey ? "key" : "delta",
+              timestamp: value.timestamp || performance.now() * 1000,
+              data: value.data
+            }));
+          }
+        }
+      })().catch(() => {});
+      return true;
+    } catch (e) {
+      console.warn("WebCodecs setup failed:", e);
+      return false;
+    }
+  }
+
   async function connect() {
     if (pc) { pc.close(); pc = null; }
+    if (videoDecoder) { try { videoDecoder.close(); } catch {} videoDecoder = null; }
+    webCodecsActive = false; vc.style.display = "none";
     stopped = false; liveSent = false;
     $("st-state").textContent = "Connecting…";
     post("app-ready");
@@ -300,11 +416,17 @@
     post("log", { line: "Fetching ICE/TURN servers…" });
     try {
       const iceServers = await fetchIceServers();
-      pc = new RTCPeerConnection({ iceServers });
+      const useWC = curDecoder === "webcodecs" && canUseWebCodecs();
+      pc = new RTCPeerConnection(useWC ? { iceServers, encodedInsertableStreams: true } : { iceServers });
       const vtx = pc.addTransceiver("video", { direction: "recvonly" });
       if (vtx.setCodecPreferences && RTCRtpReceiver.getCapabilities) {
-        const h264 = (RTCRtpReceiver.getCapabilities("video")?.codecs || []).filter(c => c.mimeType.toLowerCase() === "video/h264");
-        if (h264.length) vtx.setCodecPreferences(h264);
+        const all = RTCRtpReceiver.getCapabilities("video")?.codecs || [];
+        const byMime = m => all.filter(c => c.mimeType.toLowerCase() === m);
+        const h264 = byMime("video/h264"), hevc = byMime("video/h265"), av1 = byMime("video/av1");
+        let order = h264;
+        if (curCodec === "av1") order = [...av1, ...hevc, ...h264];
+        else if (curCodec === "hevc") order = [...hevc, ...h264];
+        if (order.length) vtx.setCodecPreferences(order);
       }
       pc.addTransceiver("audio", { direction: "recvonly" });
       dc = pc.createDataChannel("input", { ordered: true });
@@ -374,8 +496,9 @@
       pc.ontrack = ev => {
         if (ev.track.kind === "video") {
           videoStream.addTrack(ev.track);
-          if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0.012;
-          if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 12;
+          if (ev.receiver && "playoutDelayHint" in ev.receiver) ev.receiver.playoutDelayHint = 0;
+          if (ev.receiver && "jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+          if (curDecoder === "webcodecs" && ev.receiver) startWebCodecsPipeline(ev.receiver, curCodec);
           ev.track.onunmute = () => { v.play().catch(() => {}); markLive(); };
           v.play().catch(() => {});
         } else if (ev.track.kind === "audio") {
@@ -506,8 +629,11 @@
     switchMonitor,
     refreshMonitors,
     setAspect: aspect => sendStreamConfig({ aspect }),
+    setCodec: codec => { curCodec = (codec || "auto").toLowerCase(); connect(); },
+    setDecoder: dec => { curDecoder = (dec || "webrtc").toLowerCase(); connect(); },
+    canUseWebCodecs,
     setStreamConfig: sendStreamConfig,
-    getStreamConfig: () => ({ videoSize: curVideoSize, aspect: curAspect, fps: String(curFps), bitrate: String(curBitrate), fit: curFit }),
+    getStreamConfig: () => ({ videoSize: curVideoSize, aspect: curAspect, codec: curCodec, decoder: curDecoder, fps: String(curFps), bitrate: String(curBitrate), fit: curFit }),
     monitors: () => ({ monitors: cachedMonitors, active: activeMonitor }),
     hasClipboard: () => true,
     toggleClipboard: () => false,

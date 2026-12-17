@@ -2,8 +2,11 @@
 #include "video_encoder.hpp"
 #include "wasapi_audio.hpp"
 #include "win_input.hpp"
+#include "win_gamepad.hpp"
 
 #include <rtc/rtc.hpp>
+#include <rtc/h265rtppacketizer.hpp>
+#include <rtc/av1rtppacketizer.hpp>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -35,8 +38,21 @@ struct EngineStats {
     std::string encoderName = "init";
     std::string lastError;
     std::vector<beam::MonitorInfo> monitors;
+    std::vector<beam::VideoCodec> supportedCodecs{beam::VideoCodec::H264};
     int activeMonitor = 0;
 };
+
+static std::string jsonEsc(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { out.push_back('\\'); out.push_back(static_cast<char>(c)); }
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c >= 0x20) out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
 
 static void wakeDisplay() {
     SetThreadExecutionState(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
@@ -70,6 +86,7 @@ std::atomic<uint32_t> g_wantBitrateKbps{0};
 std::atomic<uint32_t> g_wantMaxW{0};
 std::atomic<uint32_t> g_wantMaxH{0};
 std::atomic<bool> g_reconfigEncoder{false};
+std::atomic<uint8_t> g_wantCodec{static_cast<uint8_t>(beam::VideoCodec::H264)};
 std::atomic<uint32_t> g_wantDispW{0};
 std::atomic<uint32_t> g_wantDispH{0};
 std::atomic<bool> g_wantDispChange{false};
@@ -190,10 +207,38 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
     sess->pc->onTrack([sess](std::shared_ptr<rtc::Track> tr) {
         auto desc = tr->description();
         if (desc.type() == "video") {
+            std::vector<beam::VideoCodec> supported;
+            {
+                std::lock_guard<std::mutex> lk(g_stats.metaMu);
+                supported = g_stats.supportedCodecs;
+            }
+            auto isSupported = [&](beam::VideoCodec c) {
+                for (auto s : supported) if (s == c) return true;
+                return false;
+            };
             int pt = 96;
+            beam::VideoCodec chosenCodec = beam::VideoCodec::H264;
+            bool matched = false;
             for (int p : desc.payloadTypes()) {
                 const auto* rm = desc.rtpMap(p);
-                if (rm && (rm->format == "H264" || rm->format == "h264")) { pt = p; break; }
+                if (!rm) continue;
+                std::string f = rm->format;
+                for (auto& ch : f) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+                if (f == "AV1" && isSupported(beam::VideoCodec::AV1)) {
+                    pt = p; chosenCodec = beam::VideoCodec::AV1; matched = true; break;
+                }
+                if ((f == "H265" || f == "HEVC") && isSupported(beam::VideoCodec::HEVC)) {
+                    pt = p; chosenCodec = beam::VideoCodec::HEVC; matched = true; break;
+                }
+                if (f == "H264") {
+                    pt = p; chosenCodec = beam::VideoCodec::H264; matched = true; break;
+                }
+            }
+            if (!matched) {
+                for (int p : desc.payloadTypes()) {
+                    const auto* rm = desc.rtpMap(p);
+                    if (rm && (rm->format == "H264" || rm->format == "h264")) { pt = p; break; }
+                }
             }
             const uint32_t ssrc = 42;
             desc.setDirection(rtc::Description::Direction::SendOnly);
@@ -203,8 +248,17 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             sess->video = tr;
             sess->rtpCfg = std::make_shared<rtc::RtpPacketizationConfig>(
                 ssrc, "beam-video", static_cast<uint8_t>(pt), rtc::H264RtpPacketizer::defaultClockRate);
-            auto packetizer = std::make_shared<rtc::H264RtpPacketizer>(
-                rtc::H264RtpPacketizer::Separator::StartSequence, sess->rtpCfg);
+            std::shared_ptr<rtc::RtpPacketizer> packetizer;
+            if (chosenCodec == beam::VideoCodec::AV1) {
+                packetizer = std::make_shared<rtc::AV1RtpPacketizer>(
+                    rtc::AV1RtpPacketizer::Packetization::Obu, sess->rtpCfg);
+            } else if (chosenCodec == beam::VideoCodec::HEVC) {
+                packetizer = std::make_shared<rtc::H265RtpPacketizer>(
+                    rtc::H265RtpPacketizer::Separator::StartSequence, sess->rtpCfg);
+            } else {
+                packetizer = std::make_shared<rtc::H264RtpPacketizer>(
+                    rtc::H264RtpPacketizer::Separator::StartSequence, sess->rtpCfg);
+            }
             auto srReporter = std::make_shared<rtc::RtcpSrReporter>(sess->rtpCfg);
             auto nackResponder = std::make_shared<rtc::RtcpNackResponder>(1024);
             auto pliHandler = std::make_shared<rtc::PliHandler>([sess]() {
@@ -215,12 +269,16 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
             packetizer->addToChain(pliHandler);
             tr->setMediaHandler(packetizer);
 
-            tr->onOpen([sess, pt]() {
+            if (g_wantCodec.exchange(static_cast<uint8_t>(chosenCodec), std::memory_order_acq_rel) != static_cast<uint8_t>(chosenCodec)) {
+                g_reconfigEncoder.store(true, std::memory_order_release);
+            }
+
+            tr->onOpen([sess, pt, chosenCodec]() {
                 wakeDisplay();
                 sess->forceIdr.store(true, std::memory_order_release);
                 sess->open.store(true, std::memory_order_release);
                 g_stats.streaming.store(true, std::memory_order_release);
-                std::printf("[beam-engine] video track open (H264 pt=%d)\n", pt);
+                std::printf("[beam-engine] video track open (%s pt=%d)\n", beam::codecName(chosenCodec), pt);
                 std::fflush(stdout);
             });
             tr->onClosed([sess]() {
@@ -276,6 +334,7 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
         if (!isFast) {
             dc->onClosed([]() {
                 beam::releaseAllModifiers();
+                beam::releaseAllGamepads();
             });
         }
         dc->onMessage([dc](rtc::message_variant msg) {
@@ -321,6 +380,10 @@ static std::string handleOffer(const std::string& offerSdp, const std::string& s
                     g_wantDispW.store(dw, std::memory_order_release);
                     g_wantDispH.store(dh, std::memory_order_release);
                     g_wantDispChange.store(true, std::memory_order_release);
+                    return;
+                }
+                if (n == 14 && p[0] == 14) {
+                    beam::handleGamepadPacket(p, n);
                     return;
                 }
                 beam::handleInputPacket(p, n);
@@ -382,8 +445,9 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
 
     auto initEncoder = [&]() -> bool {
         enc.reset();
+        const auto wantCodec = static_cast<beam::VideoCodec>(g_wantCodec.load(std::memory_order_acquire));
         enc = beam::createVideoEncoder(cap.device(), cap.sharedTexture(),
-                                       cap.width(), cap.height(), curFps, curBitrateBps, err);
+                                       cap.width(), cap.height(), curFps, curBitrateBps, err, wantCodec);
         if (!enc) {
             std::fprintf(stderr, "[beam-engine] Encoder init failed: %s\n", err.c_str());
             return false;
@@ -391,10 +455,17 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
         g_stats.width.store(cap.width());
         g_stats.height.store(cap.height());
         {
+            static bool probed = false;
+            std::vector<beam::VideoCodec> codecs;
+            if (!probed) {
+                codecs = beam::probeSupportedCodecs(cap.device());
+                probed = true;
+            }
             std::lock_guard<std::mutex> lk(g_stats.metaMu);
             g_stats.encoderName = enc->name();
             g_stats.monitors = cap.listMonitors();
             g_stats.activeMonitor = cap.monitorIndex();
+            if (!codecs.empty()) g_stats.supportedCodecs = std::move(codecs);
         }
         std::printf("[beam-engine] Capture + %s ready: monitor %d (%ux%u @ %u fps, %.1f Mbps)\n",
                     enc->name(), cap.monitorIndex(), cap.width(), cap.height(), curFps, curBitrateBps / 1e6);
@@ -715,28 +786,38 @@ int main(int argc, char** argv) {
                 } else if (method == "GET" && path == "/api/stats") {
                     std::string encName, lastErr;
                     std::vector<beam::MonitorInfo> mons;
+                    std::vector<beam::VideoCodec> codecs;
                     int activeMon = 0;
                     {
                         std::lock_guard<std::mutex> lk(g_stats.metaMu);
                         encName = g_stats.encoderName;
                         lastErr = g_stats.lastError;
                         mons = g_stats.monitors;
+                        codecs = g_stats.supportedCodecs;
                         activeMon = g_stats.activeMonitor;
                     }
                     std::ostringstream ss;
                     ss << "{\"width\":" << g_stats.width.load()
                        << ",\"height\":" << g_stats.height.load()
-                       << ",\"encoder\":\"" << encName << "\""
-                       << ",\"lastError\":\"" << lastErr << "\""
+                       << ",\"encoder\":\"" << jsonEsc(encName) << "\""
+                       << ",\"lastError\":\"" << jsonEsc(lastErr) << "\""
                        << ",\"encodeUs\":" << g_stats.lastEncodeUs.load()
                        << ",\"frameBytes\":" << g_stats.lastFrameBytes.load()
                        << ",\"framesSent\":" << g_stats.framesSent.load()
                        << ",\"streaming\":" << (g_stats.streaming.load() ? "true" : "false")
                        << ",\"monitor\":" << activeMon
-                       << ",\"monitors\":[";
+                       << ",\"codecs\":[";
+                    for (size_t i = 0; i < codecs.size(); ++i) {
+                        if (i) ss << ",";
+                        ss << "\"" << beam::codecName(codecs[i]) << "\"";
+                    }
+                    ss << "],\"monitors\":[";
                     for (size_t i = 0; i < mons.size(); ++i) {
                         if (i) ss << ",";
-                        ss << "{\"index\":" << mons[i].index << ",\"width\":" << mons[i].width << ",\"height\":" << mons[i].height << "}";
+                        ss << "{\"index\":" << mons[i].index
+                           << ",\"name\":\"" << jsonEsc(mons[i].name) << "\""
+                           << ",\"width\":" << mons[i].width
+                           << ",\"height\":" << mons[i].height << "}";
                     }
                     ss << "]}";
                     sendHttp(cli, 200, "OK", "application/json", ss.str());
