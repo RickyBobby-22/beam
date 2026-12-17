@@ -192,7 +192,10 @@
         <button class="sb" type="button" id="sb-keys" aria-haspopup="menu" aria-expanded="false"><svg class="ph"><use href="#ph-keyboard"/></svg><span class="lbl">Keys</span><svg class="ph" style="width:12px;height:12px"><use href="#ph-caret-down"/></svg></button>
         <div class="menu glass" id="keys-menu" role="menu"></div>
       </span>
-      <button class="sb" type="button" id="sb-clip" aria-expanded="false" hidden><svg class="ph"><use href="#ph-clipboard-text"/></svg><span class="lbl">Clipboard</span><span class="clip-dot" id="clip-dot"></span></button>
+      <span style="position:relative;display:inline-flex" id="sb-clip-wrap" hidden>
+        <button class="sb" type="button" id="sb-clip" aria-haspopup="menu" aria-expanded="false"><svg class="ph"><use href="#ph-clipboard-text"/></svg><span class="lbl">Clipboard</span><span class="clip-dot" id="clip-dot"></span></button>
+        <div class="menu glass" id="clip-menu" role="menu"></div>
+      </span>
       <button class="sb" type="button" id="sb-stats" aria-pressed="false"><svg class="ph"><use href="#ph-chart-line"/></svg><span class="lbl">Stats</span></button>
       <span class="sep"></span>
       <button class="sb exit" type="button" id="sb-exit"><svg class="ph"><use href="#ph-sign-out"/></svg><span class="lbl">Disconnect</span></button>

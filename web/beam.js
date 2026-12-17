@@ -25,7 +25,7 @@
     let selected = store.get("beam.selected"), view = "host";
     const sessions = []; // { sid, hostId, appId, appName, frame, phase, started, samples, lastStats, log }
     let current = null;  // sid shown full-window
-    const DEFAULTS = { res: "native", fps: "60", bitrate: "20000", transport: "webrtc", app: null, auto: false };
+    const DEFAULTS = { res: "native", aspect: "native", fps: "60", bitrate: "20000", fit: "contain", transport: "webrtc", app: null, auto: false };
     const prefs = id => ({ ...DEFAULTS, ...(CFG.defaults || {}), ...store.get("beam.prefs." + id, {}) });
     const setPref = (id, k, v) => { const p = store.get("beam.prefs." + id, {}); p[k] = v; store.set("beam.prefs." + id, p); };
     const history = id => store.get("beam.last." + id);
@@ -315,7 +315,8 @@
               seg("Frame rate", "ps5Fps", [["30", "30"], ["60", "60"]], { ps5Fps: p.ps5Fps || "60" }) +
               seg("Quality", "ps5Bitrate", [["10000", "10 Mbps"], ["15000", "15 Mbps"], ["30000", "30 Mbps"]], { ps5Bitrate: p.ps5Bitrate || "15000" })
             ) : (
-              seg("Resolution", "res", [["native", "This screen"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]], p) +
+              seg("Aspect ratio", "aspect", [["native", "Native"], ["viewer", "This screen"], ["16:9", "16:9"], ["16:10", "16:10"], ["21:9", "21:9"]], p) +
+              seg("Resolution", "res", [["native", "Native"], ["720p", "720p"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]], p) +
               seg("Frame rate", "fps", [["30", "30"], ["60", "60"], ["120", "120"]], p) +
               seg("Quality", "bitrate", [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]], p)
             )}
@@ -450,7 +451,7 @@
         } else {
             appName = "Desktop";
             sessKind = "engine";
-            q = new URLSearchParams({ fps: p.fps, bitrate: p.bitrate, videoSize: p.res, beamSession: sid });
+            q = new URLSearchParams({ fps: p.fps, bitrate: p.bitrate, videoSize: p.res, aspect: p.aspect || "native", fit: p.fit || "contain", beamSession: sid });
             frameUrl = `/d/${hostId}/engine/?` + q;
         }
         const frame = document.createElement("iframe");
@@ -518,6 +519,12 @@
                     const h = hosts.get(s.hostId);
                     if (h && h.engine) { h.engine.monitors = d.monitors; h.engine.monitor = s.activeMonitor; }
                     if (current === s.sid) renderMonMenu(s);
+                }
+                break;
+            case "clip":
+                if (current === s.sid) {
+                    paintClip();
+                    if ($("clip-menu").classList.contains("open")) renderClipMenu(s);
                 }
                 break;
             case "log":
@@ -684,9 +691,9 @@
         if (!s || s.kind !== "engine") { wrap.hidden = true; return; }
         wrap.hidden = false;
         const p = prefs(s.hostId);
-        const curCfg = bridge(s)?.getStreamConfig?.() || { videoSize: p.res || "native", fps: String(p.fps || "60"), bitrate: String(p.bitrate || "20000"), fit: "contain", hostMode: "native" };
-        const hostOpts = [["native", "Host native"], ["1920x1080", "1920×1080 (16:9)"], ["2560x1440", "2560×1440 (16:9)"], ["1280x720", "1280×720 (16:9)"]];
-        const resOpts = [["native", "This screen"], ["720p", "720p"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]];
+        const curCfg = bridge(s)?.getStreamConfig?.() || { videoSize: p.res || "native", aspect: p.aspect || "native", fps: String(p.fps || "60"), bitrate: String(p.bitrate || "20000"), fit: p.fit || "contain" };
+        const aspectOpts = [["native", "Host native"], ["viewer", "Match this screen"], ["16:9", "16:9"], ["16:10", "16:10"], ["21:9", "21:9"]];
+        const resOpts = [["native", "Native"], ["720p", "720p"], ["1080p", "1080p"], ["1440p", "1440p"], ["4k", "4K"]];
         const fpsOpts = [["30", "30 fps"], ["60", "60 fps"], ["120", "120 fps"]];
         const brOpts = [["10000", "10 Mbps"], ["20000", "20 Mbps"], ["40000", "40 Mbps"]];
         const fitOpts = [["contain", "Fit screen"], ["cover", "Fill screen"], ["fill", "Stretch"]];
@@ -695,11 +702,11 @@
             return `<button class="mi" type="button" role="menuitemradio" aria-checked="${on}" data-qual-k="${k}" data-qual-v="${v}">${on ? "● " : ""}${lbl}</button>`;
         }).join("");
         $("qual-menu").innerHTML =
-            `<div class="mhd">Host display (auto-restores)</div>` + mk("hostMode", hostOpts, curCfg.hostMode || "native") +
-            `<div class="msep"></div><div class="mhd">Stream resolution</div>` + mk("res", resOpts, curCfg.videoSize) +
+            `<div class="mhd">Aspect ratio (auto-restores)</div>` + mk("aspect", aspectOpts, curCfg.aspect || "native") +
+            `<div class="msep"></div><div class="mhd">Resolution</div>` + mk("res", resOpts, curCfg.videoSize || "native") +
             `<div class="msep"></div><div class="mhd">Frame rate</div>` + mk("fps", fpsOpts, curCfg.fps) +
             `<div class="msep"></div><div class="mhd">Bitrate</div>` + mk("bitrate", brOpts, curCfg.bitrate) +
-            `<div class="msep"></div><div class="mhd">Scaling</div>` + mk("fit", fitOpts, curCfg.fit);
+            `<div class="msep"></div><div class="mhd">Scaling</div>` + mk("fit", fitOpts, curCfg.fit || "contain");
     }
     renderKeysMenu(null);
     const cur = () => sessions.find(x => x.sid === current);
@@ -707,18 +714,15 @@
         const s = cur(), b = s && bridge(s); const t = e.target.closest("[data-qual-k]"); if (!t || !s) return;
         const k = t.dataset.qualK, v = t.dataset.qualV;
         const lbl = t.textContent.replace(/^●\s*/, "");
-        if (k === "res") setPref(s.hostId, "res", v);
+        if (k === "aspect") setPref(s.hostId, "aspect", v);
+        else if (k === "res") setPref(s.hostId, "res", v);
         else if (k === "fps") setPref(s.hostId, "fps", v);
         else if (k === "bitrate") setPref(s.hostId, "bitrate", v);
+        else if (k === "fit") setPref(s.hostId, "fit", v);
         if (!b?.setStreamConfig) {
             toast("Reconnect once to enable live stream settings");
         } else {
-            if (k === "hostMode") {
-                b.setHostDisplayMode?.(v);
-                if (v === "1920x1080") b.setStreamConfig({ videoSize: "1080p" });
-                else if (v === "2560x1440") b.setStreamConfig({ videoSize: "1440p" });
-                else if (v === "1280x720") b.setStreamConfig({ videoSize: "720p" });
-            }
+            if (k === "aspect") b.setStreamConfig({ aspect: v });
             else if (k === "res") b.setStreamConfig({ videoSize: v });
             else if (k === "fps") b.setStreamConfig({ fps: v });
             else if (k === "bitrate") b.setStreamConfig({ bitrate: v });
@@ -753,13 +757,11 @@
         $("keys-menu").classList.remove("open"); $("sb-keys").setAttribute("aria-expanded", "false");
         $("mon-menu").classList.remove("open"); $("sb-mon").setAttribute("aria-expanded", "false");
         $("qual-menu").classList.remove("open"); $("sb-qual").setAttribute("aria-expanded", "false");
+        $("clip-menu").classList.remove("open"); $("sb-clip").setAttribute("aria-expanded", "false");
         $("quick-menu").classList.remove("open"); $("sb-add").setAttribute("aria-expanded", "false");
         const mm = $("more-menu"), mb = $("more-btn");
         if (mm) mm.classList.remove("open");
         if (mb) mb.setAttribute("aria-expanded", "false");
-        const s = cur(), b = s && bridge(s);
-        if (b && b.clipboardOpen()) b.toggleClipboard();
-        $("sb-clip").setAttribute("aria-expanded", "false");
     }
     $("sb-mon").onclick = () => {
         const o = !$("mon-menu").classList.contains("open");
@@ -789,10 +791,51 @@
         if (e.target.closest("[data-quick-home]")) { closeMenus(); hideSession(); }
     });
     $("sb-keys").onclick = () => { const o = !$("keys-menu").classList.contains("open"); closeMenus(); $("keys-menu").classList.toggle("open", o); $("sb-keys").setAttribute("aria-expanded", String(o)); };
-    $("sb-clip").onclick = () => { const s = cur(), b = s && bridge(s); if (!b) return; const wasOpen = b.clipboardOpen(); closeMenus(); if (!wasOpen) { b.toggleClipboard(); $("sb-clip").setAttribute("aria-expanded", "true"); } };
+    function renderClipMenu(s) {
+        const b = s && bridge(s);
+        const hostTxt = b?.getHostClipboard?.() || "";
+        const snip = hostTxt ? (hostTxt.length > 26 ? hostTxt.slice(0, 26) + "…" : hostTxt).replace(/\s+/g, " ") : "Nothing received yet";
+        $("clip-menu").innerHTML =
+            `<div class="mhd">Clipboard sync</div>` +
+            `<button class="mi" type="button" data-clip-a="send">Send browser clipboard → PC</button>` +
+            `<button class="mi" type="button" data-clip-a="copy" ${hostTxt ? "" : "disabled"}>Copy PC clipboard<kbd>${esc(snip)}</kbd></button>` +
+            `<div class="msep"></div>` +
+            `<div class="clip-box"><textarea id="clip-ta" placeholder="Paste or type text to send to PC…">${esc(hostTxt)}</textarea>` +
+            `<div class="clip-act"><button type="button" class="pri" data-clip-a="send-ta">Send to PC</button><button type="button" data-clip-a="copy-ta">Copy</button></div></div>`;
+    }
+    $("clip-menu").addEventListener("click", async e => {
+        const t = e.target.closest("[data-clip-a]"); if (!t) return;
+        const s = cur(), b = s && bridge(s); if (!b) return;
+        const a = t.dataset.clipA;
+        if (a === "send") {
+            const ok = await b.sendClipboard?.();
+            toast(ok ? "Sent browser clipboard to PC" : "Browser blocked clipboard read — paste in box below");
+            if (ok) { closeMenus(); focusFrame(s); }
+        } else if (a === "copy") {
+            const txt = b.getHostClipboard?.() || "";
+            if (txt) {
+                try { await navigator.clipboard.writeText(txt); b.markClipSynced?.(); paintClip(); toast("Copied PC clipboard"); closeMenus(); focusFrame(s); }
+                catch { toast("Copy from the text box below"); }
+            }
+        } else if (a === "send-ta") {
+            const txt = $("clip-ta")?.value || "";
+            if (txt && b.sendClipboardText?.(txt)) { toast("Sent text to PC clipboard"); closeMenus(); focusFrame(s); }
+        } else if (a === "copy-ta") {
+            const ta = $("clip-ta");
+            if (ta && ta.value) {
+                try { await navigator.clipboard.writeText(ta.value); b.markClipSynced?.(); paintClip(); toast("Copied to clipboard"); closeMenus(); focusFrame(s); }
+                catch { ta.select(); document.execCommand("copy"); toast("Copied to clipboard"); }
+            }
+        }
+    });
+    $("sb-clip").onclick = () => {
+        const o = !$("clip-menu").classList.contains("open");
+        closeMenus();
+        if (o) { showBar(); renderClipMenu(cur()); $("clip-menu").classList.add("open"); $("sb-clip").setAttribute("aria-expanded", "true"); }
+    };
     function paintClip() {
         const s = cur(), b = s && bridge(s);
-        $("sb-clip").hidden = !(CFG.clipboard && b && b.hasClipboard());
+        $("sb-clip-wrap").hidden = !(b && b.hasClipboard());
         const st = b ? b.clipboardSync() : "";
         if ($("clip-dot").dataset.sync !== st) $("clip-dot").dataset.sync = st;
     }
@@ -851,7 +894,7 @@
         }
         $("edge-hint").style.opacity = 0;
     };
-    const menuOpen = () => { const s = cur(), b = s && bridge(s); return $("keys-menu").classList.contains("open") || $("mon-menu").classList.contains("open") || $("qual-menu").classList.contains("open") || $("quick-menu").classList.contains("open") || (b && b.clipboardOpen()); };
+    const menuOpen = () => $("keys-menu").classList.contains("open") || $("mon-menu").classList.contains("open") || $("qual-menu").classList.contains("open") || $("clip-menu").classList.contains("open") || $("quick-menu").classList.contains("open");
     const barHovered = () => $("sbar").matches(":hover") || $("edge").matches(":hover") || $("edge-hint").matches(":hover");
     const hideBar = (ms = 400) => {
         if (!isFs()) return;
@@ -1039,10 +1082,11 @@
     });
     document.addEventListener("click", e => {
         const t = e.target;
-        if (!t.closest("#sb-keys, #keys-menu, #sb-mon, #mon-menu, #sb-qual, #qual-menu, #sb-add, #quick-menu")) {
+        if (!t.closest("#sb-keys, #keys-menu, #sb-mon, #mon-menu, #sb-qual, #qual-menu, #sb-clip, #clip-menu, #sb-add, #quick-menu")) {
             $("keys-menu").classList.remove("open"); $("sb-keys").setAttribute("aria-expanded", "false");
             $("mon-menu").classList.remove("open"); $("sb-mon").setAttribute("aria-expanded", "false");
             $("qual-menu").classList.remove("open"); $("sb-qual").setAttribute("aria-expanded", "false");
+            $("clip-menu").classList.remove("open"); $("sb-clip").setAttribute("aria-expanded", "false");
             $("quick-menu").classList.remove("open"); $("sb-add").setAttribute("aria-expanded", "false");
         }
         if (t.closest("[data-open-add]")) { openAdd(); return; }

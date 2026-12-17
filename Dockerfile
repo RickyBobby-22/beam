@@ -17,10 +17,20 @@ WORKDIR /src
 COPY web/ web/
 COPY hub/fetch-shell-static.sh hub/
 COPY setup/ setup/
+ARG BEAM_ENGINE_RELEASE=latest
 RUN mkdir -p hub/files && \
     bash web/build.sh && \
     bash hub/fetch-shell-static.sh && \
-    bash setup/build.sh
+    bash setup/build.sh && \
+    if [ "$BEAM_ENGINE_RELEASE" != "skip" ]; then \
+      base="https://github.com/RickyBobby-22/beam/releases"; \
+      url="$base/latest/download"; \
+      [ "$BEAM_ENGINE_RELEASE" != "latest" ] && url="$base/download/$BEAM_ENGINE_RELEASE"; \
+      curl -fsSL "$url/beam-engine.exe" -o hub/files/beam-engine.exe && \
+      curl -fsSL "$url/SHA256SUMS.txt" -o /tmp/SHA256SUMS.txt && \
+      grep ' beam-engine\.exe$' /tmp/SHA256SUMS.txt | (cd hub/files && sha256sum -c -) && \
+      rm -f /tmp/SHA256SUMS.txt; \
+    fi
 
 FROM node:22-alpine AS runtime
 RUN addgroup -S beam && adduser -S beam -G beam && \

@@ -170,17 +170,41 @@ bool DxgiCapture::setDisplayMode(uint32_t w, uint32_t h) {
         }
     }
     if (!found) {
+        // Fall back to the closest supported 32bpp mode with matching aspect ratio (within ~4.5%).
+        const double targetAr = static_cast<double>(w) / static_cast<double>(h);
+        double bestScore = 1e18;
+        for (DWORD i = 0;; ++i) {
+            DEVMODEW dm{};
+            dm.dmSize = sizeof(dm);
+            if (!EnumDisplaySettingsW(deviceName_.c_str(), i, &dm)) break;
+            if (dm.dmBitsPerPel != 32 || dm.dmPelsWidth < 640 || dm.dmPelsHeight < 360) continue;
+            double ar = static_cast<double>(dm.dmPelsWidth) / static_cast<double>(dm.dmPelsHeight);
+            double arDiff = (ar > targetAr) ? (ar - targetAr) / targetAr : (targetAr - ar) / targetAr;
+            if (arDiff > 0.045) continue;
+            double hDiff = std::abs(static_cast<double>(dm.dmPelsHeight) - static_cast<double>(h));
+            double score = arDiff * 10000.0 + hDiff;
+            if (!found || score < bestScore - 0.5 ||
+                (std::abs(score - bestScore) <= 0.5 && dm.dmDisplayFrequency > best.dmDisplayFrequency)) {
+                best = dm;
+                bestScore = score;
+                found = true;
+            }
+        }
+    }
+    if (!found) {
         std::fprintf(stderr, "[beam-engine] no supported display mode for %ux%u\n", w, h);
         return false;
     }
     best.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
     LONG r = ChangeDisplaySettingsExW(deviceName_.c_str(), &best, nullptr, 0, nullptr);
     if (r != DISP_CHANGE_SUCCESSFUL) {
-        std::fprintf(stderr, "[beam-engine] ChangeDisplaySettingsExW(%ux%u) failed: %ld\n", w, h, r);
+        std::fprintf(stderr, "[beam-engine] ChangeDisplaySettingsExW(%lux%lu) failed: %ld\n",
+                     best.dmPelsWidth, best.dmPelsHeight, r);
         return false;
     }
     modeChanged_ = true;
-    std::printf("[beam-engine] switched host display to %ux%u @ %luHz\n", w, h, best.dmDisplayFrequency);
+    std::printf("[beam-engine] switched host display to %lux%lu @ %luHz (requested %ux%u)\n",
+                best.dmPelsWidth, best.dmPelsHeight, best.dmDisplayFrequency, w, h);
     std::fflush(stdout);
     return true;
 }

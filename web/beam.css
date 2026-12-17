@@ -341,13 +341,13 @@ svg.spark { width: 100%; height: 40px; display: block; overflow: visible; }
 .session { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; }
 .stage { position: relative; flex: 1; min-height: 0; width: 100%; background: #000; }
 .edge, .edge-hint { display: none; }
-.session.fs .edge { display: block; position: fixed; top: 0; left: 0; right: 0; height: 10px; z-index: 52; background: transparent; touch-action: none; }
+.session.fs .edge { display: block; position: fixed; top: 0; left: 0; right: 0; height: 10px; z-index: 54; background: transparent; touch-action: none; }
 .session.fs .edge-hint { display: block; position: fixed; top: 0; left: 50%; width: 80px; height: 6px; margin-left: -40px; border: 0; padding: 0; border-radius: 0 0 6px 6px;
-  background: rgba(255, 255, 255, .44); z-index: 52; transition: opacity .2s ease, background .15s ease; cursor: pointer; }
+  background: rgba(255, 255, 255, .44); z-index: 54; transition: opacity .2s ease, background .15s ease; cursor: pointer; }
 .session.fs .edge-hint:hover { background: rgba(255, 255, 255, .78); }
 .session.fs .edge-hint::before { content: ""; position: absolute; inset: 0 -18px -20px; }
 
-.sbar { position: relative; z-index: 53; flex-shrink: 0; height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px;
+.sbar { position: relative; z-index: 56; flex-shrink: 0; height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px;
   border-radius: 0; background: rgba(10, 12, 18, .94); border-bottom: 1px solid var(--hairline); box-shadow: none;
   -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
 .sbar::after { display: none; }
@@ -409,7 +409,7 @@ svg.spark { width: 100%; height: 40px; display: block; overflow: visible; }
 .statov b { color: var(--label); font-weight: 600; text-align: right; }
 .statov .t { grid-column: 1 / -1; font: 600 var(--t-body) var(--display); color: var(--label); margin-bottom: 2px; }
 
-.connecting { position: absolute; inset: 0; z-index: 55; display: grid; place-items: center; background: rgba(7, 9, 14, .62); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); }
+.connecting { position: absolute; inset: 0; z-index: 52; display: grid; place-items: center; background: rgba(7, 9, 14, .62); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); }
 .conn-card { width: min(380px, calc(100vw - 32px)); border-radius: 24px; padding: 24px; display: flex; flex-direction: column; gap: 14px; background: rgba(14, 16, 24, .78); }
 .conn-card h3 { margin: 0; font: 700 24px/1.1 var(--display); letter-spacing: -.025em; }
 .step { display: flex; align-items: center; gap: 10px; color: var(--label-3); }
@@ -456,7 +456,16 @@ svg.spark { width: 100%; height: 40px; display: block; overflow: visible; }
 .step.fail .si { background: rgba(255, 105, 97, .2); box-shadow: none; color: var(--bad); }
 .sb .clip-dot { position: absolute; top: 7px; left: 22px; width: 7px; height: 7px; border-radius: 50%; }
 .sb .clip-dot[data-sync="live"] { background: var(--ok); }
+.sb .clip-dot[data-sync="pending"] { background: var(--warn); }
 .sb .clip-dot[data-sync="err"] { background: var(--bad); }
+.clip-box { display: flex; flex-direction: column; gap: 6px; padding: 6px 6px 4px; width: 270px; }
+.clip-box textarea { width: 100%; min-height: 76px; max-height: 180px; resize: vertical; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--hairline); background: rgba(255, 255, 255, .06); color: var(--label); font: 12.5px/1.4 var(--sans); outline: none; }
+.clip-box textarea:focus { border-color: rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .09); }
+.clip-box .clip-act { display: flex; gap: 6px; }
+.clip-box .clip-act button { flex: 1; height: 30px; border-radius: 9px; border: 0; background: rgba(255, 255, 255, .1); color: var(--label); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.clip-box .clip-act button:hover { background: rgba(255, 255, 255, .18); }
+.clip-box .clip-act button.pri { background: #fff; color: #090b10; font-weight: 600; }
+.clip-box .clip-act button.pri:hover { background: #eef2ff; }
 
 /* ---------- banners, menus, empty states ---------- */
 .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 18px; }

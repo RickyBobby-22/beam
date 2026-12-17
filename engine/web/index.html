@@ -61,16 +61,39 @@
   let curFps = Math.max(15, Math.min(144, parseInt(qs.get("fps") || "60", 10) || 60));
   let curBitrate = Math.max(1000, Math.min(60000, parseInt(qs.get("bitrate") || "20000", 10) || 20000));
   let curVideoSize = (qs.get("videoSize") || "native").toLowerCase();
-  let curFit = "contain";
-  let curHostMode = "native";
+  let curAspect = (qs.get("aspect") || "native").toLowerCase();
+  let curFit = ["contain", "cover", "fill"].includes(qs.get("fit")) ? qs.get("fit") : "contain";
+  v.style.objectFit = curFit;
+  let lastHostClip = "";
+  let clipSyncState = "";
   const apiBase = location.pathname.includes("/d/") ? location.pathname.replace(/\/engine\/?(index\.html)?$/, "/api/engine") : "/api";
 
-  function setHostDisplayMode(mode) {
-    curHostMode = mode || "native";
-    let w = 0, h = 0;
-    if (curHostMode === "1920x1080") { w = 1920; h = 1080; }
-    else if (curHostMode === "2560x1440") { w = 2560; h = 1440; }
-    else if (curHostMode === "1280x720") { w = 1280; h = 720; }
+  const RES_HEIGHT = { "720p": 720, "1080p": 1080, "1440p": 1440, "4k": 2160 };
+  const ASPECT_MODES = {
+    "16:9":  { "720p": [1280, 720],  "1080p": [1920, 1080], "1440p": [2560, 1440], "4k": [3840, 2160] },
+    "16:10": { "720p": [1280, 800],  "1080p": [1920, 1200], "1440p": [2560, 1600], "4k": [3840, 2400] },
+    "21:9":  { "720p": [1680, 720],  "1080p": [2560, 1080], "1440p": [3440, 1440], "4k": [5120, 2160] },
+  };
+
+  function resolveHostMode(aspect, videoSize) {
+    if (!aspect || aspect === "native") return [0, 0];
+    const dpr = window.devicePixelRatio || 1;
+    const viewW = Math.max(640, Math.round(window.innerWidth * dpr));
+    const viewH = Math.max(360, Math.round(window.innerHeight * dpr));
+    if (aspect === "viewer") {
+      const h = RES_HEIGHT[videoSize] || viewH;
+      const w = Math.max(640, Math.round((h * (viewW / viewH)) / 2) * 2);
+      return [w, h];
+    }
+    const table = ASPECT_MODES[aspect];
+    if (!table) return [0, 0];
+    const tier = table[videoSize] ? videoSize : (viewH >= 1400 ? "1440p" : "1080p");
+    return table[tier];
+  }
+
+  function applyHostAspect(aspect, videoSize = curVideoSize) {
+    curAspect = (aspect || "native").toLowerCase();
+    const [w, h] = resolveHostMode(curAspect, videoSize);
     const b = new ArrayBuffer(5), dv = new DataView(b);
     dv.setUint8(0, 12); dv.setUint16(1, w, true); dv.setUint16(3, h, true);
     sendBin(b);
@@ -78,22 +101,26 @@
 
   function sendStreamConfig(opts = {}) {
     let reconfig = false;
+    let hostChanged = false;
     if (opts.fps != null) { curFps = Math.max(15, Math.min(144, parseInt(opts.fps, 10) || curFps)); reconfig = true; }
     if (opts.bitrate != null) { curBitrate = Math.max(1000, Math.min(60000, parseInt(opts.bitrate, 10) || curBitrate)); reconfig = true; }
-    if (opts.videoSize != null) { curVideoSize = String(opts.videoSize).toLowerCase(); reconfig = true; }
+    if (opts.videoSize != null) { curVideoSize = String(opts.videoSize).toLowerCase(); reconfig = true; if (curAspect !== "native") hostChanged = true; }
+    if (opts.aspect != null) { curAspect = String(opts.aspect).toLowerCase(); hostChanged = true; reconfig = true; }
     if (opts.fit === "contain" || opts.fit === "cover" || opts.fit === "fill") {
       curFit = opts.fit;
       v.style.objectFit = curFit;
     }
+    if (hostChanged) applyHostAspect(curAspect, curVideoSize);
     if (!reconfig && opts.fit != null) return;
-    const dpr = window.devicePixelRatio || 1;
-    let maxW = Math.round(window.innerWidth * dpr), maxH = Math.round(window.innerHeight * dpr);
-    if (curVideoSize === "720p") { maxW = 1280; maxH = 720; }
-    else if (curVideoSize === "1080p") { maxW = 1920; maxH = 1080; }
-    else if (curVideoSize === "1440p") { maxW = 2560; maxH = 1440; }
-    else if (curVideoSize === "4k") { maxW = 3840; maxH = 2160; }
-    maxW = Math.max(640, Math.min(3840, maxW));
-    maxH = Math.max(360, Math.min(2160, maxH));
+    let maxW = 0, maxH = 0;
+    if (RES_HEIGHT[curVideoSize]) {
+      maxH = RES_HEIGHT[curVideoSize];
+      maxW = 7680; // cap by height so 16:10 / 21:9 aspect ratios are never clipped
+    } else if (curAspect === "viewer") {
+      const dpr = window.devicePixelRatio || 1;
+      maxW = Math.max(640, Math.min(7680, Math.round(window.innerWidth * dpr)));
+      maxH = Math.max(360, Math.min(4320, Math.round(window.innerHeight * dpr)));
+    }
     const b = new ArrayBuffer(11), dv = new DataView(b);
     dv.setUint8(0, 10); dv.setUint16(1, curFps, true); dv.setUint32(3, curBitrate, true);
     dv.setUint16(7, maxW, true); dv.setUint16(9, maxH, true);
@@ -209,14 +236,19 @@
   document.addEventListener("pointerlockchange", () => $("btn-lock").classList.toggle("on", document.pointerLockElement === v));
   $("btn-mute").onclick = () => { muted = !muted; a.muted = muted; $("btn-mute").textContent = muted ? "Audio: Off" : "Audio: On"; };
 
+  function sendClipboardText(txt) {
+    if (!txt) return false;
+    const enc = new TextEncoder().encode(txt);
+    if (enc.length > 64 * 1024) return false;
+    const b = new Uint8Array(1 + enc.length); b[0] = 8; b.set(enc, 1);
+    sendBin(b.buffer);
+    return true;
+  }
   async function sendClipboard() {
     try {
       const txt = await navigator.clipboard.readText();
-      if (!txt) return;
-      const enc = new TextEncoder().encode(txt);
-      const b = new Uint8Array(1 + enc.length); b[0] = 8; b.set(enc, 1);
-      sendBin(b.buffer);
-    } catch (e) { console.warn("clipboard read failed:", e); }
+      return sendClipboardText(txt);
+    } catch (e) { console.warn("clipboard read failed:", e); return false; }
   }
   $("btn-clip").onclick = sendClipboard;
   const switchMonitor = idx => {
@@ -280,7 +312,9 @@
       dcFast = pc.createDataChannel("input-fast", { ordered: false, maxRetransmits: 0 });
       dcFast.binaryType = "arraybuffer";
       dc.onopen = () => {
+        clipSyncState = "live";
         post("log", { line: "Control channel open — waiting for first video frame…" });
+        if (curAspect !== "native") applyHostAspect(curAspect, curVideoSize);
         sendStreamConfig();
       };
       pc.oniceconnectionstatechange = () => {
@@ -308,7 +342,19 @@
           $("st-enc").textContent = (dv.getUint32(1, true) / 1000).toFixed(2) + " ms";
         } else if (t === 8 && ev.data.byteLength > 1) {
           const txt = new TextDecoder().decode(new Uint8Array(ev.data, 1));
-          navigator.clipboard?.writeText?.(txt).catch(() => {});
+          lastHostClip = txt;
+          if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(txt).then(() => {
+              clipSyncState = "live";
+              post("clip", { text: txt, state: "live" });
+            }).catch(() => {
+              clipSyncState = "pending";
+              post("clip", { text: txt, state: "pending" });
+            });
+          } else {
+            clipSyncState = "pending";
+            post("clip", { text: txt, state: "pending" });
+          }
         } else if (t === 11) {
           stopped = true;
           releaseHeld();
@@ -456,16 +502,19 @@
     },
     lockMouse,
     sendClipboard,
+    sendClipboardText,
     switchMonitor,
     refreshMonitors,
-    setHostDisplayMode,
+    setAspect: aspect => sendStreamConfig({ aspect }),
     setStreamConfig: sendStreamConfig,
-    getStreamConfig: () => ({ videoSize: curVideoSize, fps: String(curFps), bitrate: String(curBitrate), fit: curFit, hostMode: curHostMode }),
+    getStreamConfig: () => ({ videoSize: curVideoSize, aspect: curAspect, fps: String(curFps), bitrate: String(curBitrate), fit: curFit }),
     monitors: () => ({ monitors: cachedMonitors, active: activeMonitor }),
-    hasClipboard: () => false,
+    hasClipboard: () => true,
     toggleClipboard: () => false,
     clipboardOpen: () => false,
-    clipboardSync: () => "",
+    clipboardSync: () => clipSyncState,
+    getHostClipboard: () => lastHostClip,
+    markClipSynced: () => { clipSyncState = "live"; },
     focus: () => v.focus(),
     async stop() {
       stopped = true;
