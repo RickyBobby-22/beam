@@ -71,6 +71,8 @@
   v.style.objectFit = curFit;
   vc.style.objectFit = curFit;
   let lastHostClip = "";
+  let lastSyncedClip = "";
+  let clipReadDenied = false;
   let clipSyncState = "";
   let webCodecsActive = false;
   let videoDecoder = null;
@@ -181,6 +183,8 @@
   v.addEventListener("pointerdown", e => {
     v.focus();
     if (a.muted && !muted) { a.muted = false; $("unmute").hidden = true; a.play().catch(() => {}); }
+    autoSyncClipboard(true);
+    flushPendingHostClip();
     sendBin(new Uint8Array([3, e.button, 1]).buffer);
   });
   v.addEventListener("pointerup", e => { sendBin(new Uint8Array([3, e.button, 0]).buffer); });
@@ -234,11 +238,23 @@
       post("toggle-bar");
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyV" && !e.repeat && dc && dc.readyState === "open") {
+      e.preventDefault();
+      const sendV = () => { heldKeys.add("KeyV"); sendCode("KeyV", true); };
+      Promise.race([autoSyncClipboard(false), new Promise(r => setTimeout(() => r(false), 60))])
+        .then(sent => { if (sent) setTimeout(sendV, 20); else sendV(); })
+        .catch(sendV);
+      return;
+    }
     sendKey(e, true);
   });
   window.addEventListener("keyup", e => sendKey(e, false));
   window.addEventListener("blur", releaseHeld);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) releaseHeld(); });
+  window.addEventListener("focus", () => { autoSyncClipboard(true); flushPendingHostClip(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) releaseHeld();
+    else { autoSyncClipboard(true); flushPendingHostClip(); }
+  });
 
   // Browser Gamepad API -> XUSB binary packet type 14 (14 bytes)
   const padPrev = new Map();
@@ -301,9 +317,33 @@
     if (enc.length > 64 * 1024) return false;
     const b = new Uint8Array(1 + enc.length); b[0] = 8; b.set(enc, 1);
     sendBin(b.buffer);
+    lastSyncedClip = txt;
     return true;
   }
+  async function autoSyncClipboard(silent) {
+    if (clipReadDenied || !dc || dc.readyState !== "open" || !navigator.clipboard?.readText) return false;
+    try {
+      if (silent && navigator.permissions?.query) {
+        const perm = await navigator.permissions.query({ name: "clipboard-read" }).catch(() => null);
+        if (perm && perm.state === "denied") { clipReadDenied = true; return false; }
+        if (perm && perm.state !== "granted") return false;
+      }
+      const txt = await navigator.clipboard.readText();
+      if (txt && txt !== lastSyncedClip) return sendClipboardText(txt);
+    } catch (e) {
+      if (e && e.name === "NotAllowedError") clipReadDenied = true;
+    }
+    return false;
+  }
+  function flushPendingHostClip() {
+    if (clipSyncState !== "pending" || !lastHostClip || !navigator.clipboard?.writeText) return;
+    navigator.clipboard.writeText(lastHostClip).then(() => {
+      clipSyncState = "live";
+      post("clip", { text: lastHostClip, state: "live" });
+    }).catch(() => {});
+  }
   async function sendClipboard() {
+    clipReadDenied = false;
     try {
       const txt = await navigator.clipboard.readText();
       return sendClipboardText(txt);
@@ -465,6 +505,7 @@
         } else if (t === 8 && ev.data.byteLength > 1) {
           const txt = new TextDecoder().decode(new Uint8Array(ev.data, 1));
           lastHostClip = txt;
+          lastSyncedClip = txt;
           if (navigator.clipboard?.writeText) {
             navigator.clipboard.writeText(txt).then(() => {
               clipSyncState = "live";
