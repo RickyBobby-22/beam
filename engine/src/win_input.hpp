@@ -20,6 +20,7 @@ bool handleInputPacket(const uint8_t* data, size_t len);
 void releaseAllModifiers();
 
 bool setClipboardUtf8(const std::string& utf8);
+bool tryGetClipboardUtf8(std::string& out);
 std::string getClipboardUtf8();
 
 } // namespace beam

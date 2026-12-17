@@ -492,6 +492,9 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
     uint64_t frameCount = 0;
     int consecEncodeFails = 0;
     DWORD lastClipSeq = GetClipboardSequenceNumber();
+    DWORD pendingClipSeq = 0;
+    int64_t pendingClipAtUs = 0;
+    int pendingClipRetries = 0;
 
     while (g_running.load(std::memory_order_acquire)) {
         if (g_wantDispRestore.exchange(false, std::memory_order_acq_rel)) {
@@ -555,21 +558,38 @@ static void captureLoop(int initialMonitor, uint32_t fps, uint32_t bitrateMbps) 
         }
 
         // Push host clipboard changes to browser over DataChannel (type 8)
+        // Debounce by 35ms and retry if the copying app still holds OpenClipboard().
         DWORD clipSeq = GetClipboardSequenceNumber();
-        if (clipSeq != lastClipSeq) {
-            lastClipSeq = clipSeq;
-            if (clipSeq != g_ignoreClipSeq.load(std::memory_order_acquire)) {
-                std::shared_ptr<rtc::DataChannel> dc;
-                { std::lock_guard<std::mutex> lk(sess->dcMu); dc = sess->dc; }
-                if (dc && dc->isOpen()) {
-                    std::string txt = beam::getClipboardUtf8();
-                    if (!txt.empty() && txt.size() <= 14000) {
+        if (clipSeq != lastClipSeq && clipSeq != pendingClipSeq) {
+            if (clipSeq == g_ignoreClipSeq.load(std::memory_order_acquire)) {
+                lastClipSeq = clipSeq;
+                pendingClipSeq = 0;
+            } else {
+                pendingClipSeq = clipSeq;
+                pendingClipAtUs = nowBefore + 35000;
+                pendingClipRetries = 6;
+            }
+        }
+        if (pendingClipSeq != 0 && nowBefore >= pendingClipAtUs) {
+            std::string txt;
+            if (beam::tryGetClipboardUtf8(txt)) {
+                lastClipSeq = pendingClipSeq;
+                pendingClipSeq = 0;
+                if (!txt.empty() && txt.size() <= 64 * 1024) {
+                    std::shared_ptr<rtc::DataChannel> dc;
+                    { std::lock_guard<std::mutex> lk(sess->dcMu); dc = sess->dc; }
+                    if (dc && dc->isOpen()) {
                         rtc::binary b(1 + txt.size());
                         b[0] = static_cast<std::byte>(8);
                         std::memcpy(b.data() + 1, txt.data(), txt.size());
                         try { dc->send(b); } catch (...) {}
                     }
                 }
+            } else if (--pendingClipRetries > 0) {
+                pendingClipAtUs = nowBefore + 35000;
+            } else {
+                lastClipSeq = pendingClipSeq;
+                pendingClipSeq = 0;
             }
         }
 

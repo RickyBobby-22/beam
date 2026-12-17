@@ -119,26 +119,33 @@ bool setClipboardUtf8(const std::string& utf8) {
     return true;
 }
 
-std::string getClipboardUtf8() {
+bool tryGetClipboardUtf8(std::string& out) {
+    out.clear();
     syncThreadToInputDesktop();
-    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return {};
-    if (!OpenClipboard(nullptr)) return {};
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    std::string out;
-    if (h) {
-        auto* src = static_cast<const wchar_t*>(GlobalLock(h));
-        if (src) {
-            int n = WideCharToMultiByte(CP_UTF8, 0, src, -1, nullptr, 0, nullptr, nullptr);
-            if (n > 1 && n <= 64 * 1024) {
-                std::vector<char> tmp(static_cast<size_t>(n));
-                if (WideCharToMultiByte(CP_UTF8, 0, src, -1, tmp.data(), n, nullptr, nullptr) > 1) {
-                    out.assign(tmp.data(), static_cast<size_t>(n - 1));
+    if (!OpenClipboard(nullptr)) return false;
+    if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        HANDLE h = GetClipboardData(CF_UNICODETEXT);
+        if (h) {
+            auto* src = static_cast<const wchar_t*>(GlobalLock(h));
+            if (src) {
+                int n = WideCharToMultiByte(CP_UTF8, 0, src, -1, nullptr, 0, nullptr, nullptr);
+                if (n > 1 && n <= 64 * 1024) {
+                    std::vector<char> tmp(static_cast<size_t>(n));
+                    if (WideCharToMultiByte(CP_UTF8, 0, src, -1, tmp.data(), n, nullptr, nullptr) > 1) {
+                        out.assign(tmp.data(), static_cast<size_t>(n - 1));
+                    }
                 }
+                GlobalUnlock(h);
             }
-            GlobalUnlock(h);
         }
     }
     CloseClipboard();
+    return true;
+}
+
+std::string getClipboardUtf8() {
+    std::string out;
+    tryGetClipboardUtf8(out);
     return out;
 }
 

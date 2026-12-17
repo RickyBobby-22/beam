@@ -523,6 +523,12 @@
                 }
                 break;
             case "clip":
+                if (d.state === "pending" && d.text && navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(d.text).then(() => {
+                        bridge(s)?.markClipSynced?.();
+                        if (current === s.sid) paintClip();
+                    }).catch(() => {});
+                }
                 if (current === s.sid) {
                     paintClip();
                     if ($("clip-menu").classList.contains("open")) renderClipMenu(s);
